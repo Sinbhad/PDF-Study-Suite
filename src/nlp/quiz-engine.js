@@ -126,50 +126,163 @@
       if (q.type !== 'true_false' && q.answer) shown.add(normKey(q.answer));
       if (q.type === 'multiple_choice') for (const o of q.options || []) shown.add(normKey(o));
     }
+    const sppSubjects = scope.isDeck
+      ? [...new Set(scope.facts.map((f) => f.subject).filter((s) => /\bspp\.?$/i.test(String(s || ''))))]
+      : [];
+    const peersApi = scope.isDeck && sppSubjects.length >= 2 && scope.peers
+      ? {
+          ...scope.peers,
+          peers(subject, list) {
+            const base = scope.peers.peers(subject, list);
+            if (base.length || !/\bspp\.?$/i.test(String(subject || ''))) return base;
+            return sppSubjects.filter((s) => normKey(s) !== normKey(subject));
+          },
+        }
+      : scope.peers;
     const factCtx = {
       facts: scope.facts, seed: seedOffset, forms, claimed: new Set(), shown, described: new Map(), claims: scope.claims, kinds: scope.kinds,
-      peers: scope.peers, text: scope.text,
+      peers: peersApi, text: scope.text,
     };
     let factAt = 0;
+    let factFormAt = 0;
     let factSwaps = 0;
     const donated = new Set(); // statements borrowed for a False in this set
-    const nextFact = () => {
-      while (factAt < scope.facts.length) {
-        const index = factAt++;
-        const fact = scope.facts[index];
-        // A statement this set already borrowed for a False is not asked again about its own subject.
-        if (donated.has(normKey(fact.statement))) continue;
-        for (let k = 0; k < FACT_FORMS.length; k++) {
-          const form = FACT_FORMS[(index + variant + k) % FACT_FORMS.length];
-          const wantTrue = factSwaps % 2 === 1;
-          // When the wanted truth value cannot be built for this fact, the other one may still be. A choice
-          // question whose options the set already offered is drawn again from the next-nearest siblings.
-          let q = null;
-          if (form === 'trueFalse') {
-            const built = D.factQuestions.trueFalse(fact, factCtx, wantTrue) || D.factQuestions.trueFalse(fact, factCtx, !wantTrue);
-            q = set.accept(built) ? built : null;
-          } else {
-            for (let redraw = 0; redraw <= OPTION_REDRAWS && !q; redraw++) {
-              const built = D.factQuestions[form](fact, redraw ? { ...factCtx, seed: factCtx.seed + redraw } : factCtx);
-              if (!built) break;
-              if (set.accept(built)) q = built;
+    const isReview = (options.reviewOf || []).length > 0;
+    const reviewCounts = new Map();
+    const reviewSubjects = new Set();
+    const gradedReviewSubjects = new Set();
+    const reviewTfSubjects = new Set();
+    const reviewTfFacts = new Set();
+    for (const q of options.reviewOf || []) {
+      const sk = normKey(q.subject || '');
+      if (q.type === 'true_false') {
+        if (sk) reviewTfSubjects.add(sk);
+        if (q.factKey) reviewTfFacts.add(q.factKey);
+        if (q.skill === 'definition' && q.subject) reviewTfFacts.add(`def|${sk}`);
+      }
+      const a = q.type !== 'true_false' && typeof q.answer === 'string' && q.answer.split(/\s+/).length <= 6 ? q.answer : '';
+      const keys = new Set([sk, normKey(a)].filter(Boolean));
+      for (const k of keys) {
+        reviewSubjects.add(k);
+        if (!q.selfGraded) gradedReviewSubjects.add(k);
+        reviewCounts.set(k, (reviewCounts.get(k) || 0) + 1);
+      }
+    }
+    const factOrder = scope.facts.map((_, i) => i);
+    if (isReview) {
+      const reviewTier = (i) => {
+        const k = normKey(scope.facts[i].subject || '');
+        if (gradedReviewSubjects.has(k) && !reviewTfSubjects.has(k)) return 0;
+        if (reviewSubjects.has(k) && !reviewTfSubjects.has(k)) return 1;
+        return reviewSubjects.has(k) ? 2 : 3;
+      };
+      factOrder.sort((a, b) => reviewTier(a) - reviewTier(b));
+    }
+    let swapFalseCount = 0;
+    let tfFalseCount = 0;
+    let tfTrueCount = 0;
+    const deferredTrue = [];
+    const offeredOpts = new Map();
+    const tryFact = (index, allowDefer = true) => {
+      const fact = scope.facts[index];
+      // A statement this set already borrowed for a False is not asked again about its own subject, and
+      // Review covers distinct subjects before asking a second fact about one it just reviewed.
+      if (donated.has(normKey(fact.statement))) return false;
+      if (isReview && factCtx.claimed.has(fact.subjectKey)) return false;
+      const formStart = scope.isDeck ? factFormAt : index;
+      const wantTrue = factSwaps % 2 === 1;
+      const baseForms = FACT_FORMS.map((_, k) => FACT_FORMS[(formStart + variant + k) % FACT_FORMS.length]);
+      const preferDescribe = variant === 0 && !isReview && fact.kind === 'point'
+        && factSwaps >= 1 && !factCtx.described.get(fact.subjectKey);
+      // In Review, try trueFalse on a definition before MC/name when seeking a False swap for T/F balance.
+      const preferFalseSwap = isReview && !wantTrue && fact.kind === 'definition';
+      const lead = preferDescribe ? 'describe' : preferFalseSwap ? 'trueFalse' : '';
+      const forms = lead ? [lead, ...baseForms.filter((f) => f !== lead)] : baseForms;
+      let sawMoreTrue = false;
+      for (const form of forms) {
+        if (isReview && form === 'trueFalse' && (reviewTfFacts.has(fact.identity)
+          || (fact.kind === 'definition' && reviewTfFacts.has(`def|${fact.subjectKey}`)))) continue;
+        // When the wanted truth value cannot be built for this fact, the other one may still be. A choice
+        // question whose options the set already offered is drawn again from the next-nearest siblings.
+        let q = null;
+        if (form === 'trueFalse') {
+          const tfCtxBase = isReview ? { ...factCtx, priorCounts: reviewCounts } : factCtx;
+          for (let redraw = 0; redraw <= OPTION_REDRAWS && !q; redraw++) {
+            const tfCtx = redraw ? { ...tfCtxBase, seed: tfCtxBase.seed + redraw } : tfCtxBase;
+            let built = D.factQuestions.trueFalse(fact, tfCtx, wantTrue) || D.factQuestions.trueFalse(fact, tfCtx, !wantTrue);
+            if (!built) break;
+            if (built.answer === 'True' && set.refusal(built) === 'more True than False') {
+              // Ensure at least one sibling_swap False precedes any copied True statement.
+              const swapFalse = D.factQuestions.trueFalse(fact, { ...tfCtx, swapOnly: true }, false);
+              if (swapFalse && !set.refusal(swapFalse)) built = swapFalse;
+              else {
+                sawMoreTrue = true;
+                break;
+              }
+            }
+            if (set.accept(built)) q = built;
+          }
+        } else {
+          const avoidOptions = new Set();
+          for (let redraw = 0; redraw <= OPTION_REDRAWS && !q; redraw++) {
+            const drawCtx = (redraw || offeredOpts.size)
+              ? { ...factCtx, seed: factCtx.seed + redraw, avoidOptions, offeredCounts: offeredOpts }
+              : factCtx;
+            const built = D.factQuestions[form](fact, drawCtx);
+            if (!built) break;
+            if (set.accept(built)) q = built;
+            else if (set.refusal(built) === 'options offered before') {
+              for (const opt of built.options || []) {
+                if (normKey(opt) !== normKey(built.answer)) avoidOptions.add(normKey(opt));
+              }
             }
           }
-          if (!q) continue;
-          // A subject that has been asked about is not named again in a later True/False of the set, and
-          // a statement the set has shown is not borrowed for a later False.
-          factCtx.claimed.add(fact.subjectKey);
-          factCtx.shown.add(normKey(fact.statement));
-          if (q.shows) {
-            factCtx.shown.add(normKey(q.shows));
-            donated.add(normKey(q.shows));
-          }
-          if (form === 'describe') factCtx.described.set(fact.subjectKey, (factCtx.described.get(fact.subjectKey) || 0) + 1);
-          if (form === 'trueFalse') factSwaps++;
-          return true;
         }
+        if (!q) continue;
+        for (const opt of q.options || []) {
+          if (normKey(opt) === normKey(q.answer)) continue;
+          const ok = normKey(opt);
+          offeredOpts.set(ok, (offeredOpts.get(ok) || 0) + 1);
+        }
+        // A subject that has been asked about is not named again in a later True/False of the set, and
+        // a statement the set has shown is not borrowed for a later False.
+        factCtx.claimed.add(fact.subjectKey);
+        factCtx.shown.add(normKey(fact.statement));
+        if (q.shows) {
+          factCtx.shown.add(normKey(q.shows));
+          donated.add(normKey(q.shows));
+        }
+        if (form === 'describe') factCtx.described.set(fact.subjectKey, (factCtx.described.get(fact.subjectKey) || 0) + 1);
+        if (form === 'trueFalse') {
+          factSwaps++;
+          if (q.answer === 'False') tfFalseCount++;
+          else if (q.answer === 'True') tfTrueCount++;
+          if (q.construction === 'sibling_swap' && q.answer === 'False') swapFalseCount++;
+        }
+        factFormAt = (FACT_FORMS.indexOf(form) + 1) % FACT_FORMS.length;
+        return true;
       }
+      if (allowDefer && sawMoreTrue) deferredTrue.push(index);
       return false;
+    };
+    const nextFact = () => {
+      const drainDeferred = () => {
+        if (!isReview || !swapFalseCount || tfFalseCount <= tfTrueCount || !deferredTrue.length) return false;
+        const defTier = (i) => {
+          const k = normKey(scope.facts[i].subject || '');
+          return gradedReviewSubjects.has(k) && !reviewTfSubjects.has(k) ? 0 : 1;
+        };
+        deferredTrue.sort((a, b) => defTier(a) - defTier(b));
+        while (deferredTrue.length) {
+          if (tryFact(deferredTrue.shift(), false)) return true;
+        }
+        return false;
+      };
+      if (drainDeferred()) return true;
+      while (factAt < factOrder.length) {
+        if (tryFact(factOrder[factAt++], true)) return true;
+      }
+      return drainDeferred();
     };
 
     // Sentences and terms are only worked out when a sentence family gets its first turn.
@@ -218,7 +331,9 @@
     };
     let namingAt = 0;
     let namingSwaps = 0;
+    const namingCap = variant === 0 && !(options.reviewOf || []).length ? 2 : Infinity;
     const nextNaming = () => {
+      if (namingSwaps >= namingCap) return false;
       const ctx = sentenceWork();
       while (namingAt < ctx.sentences.length) {
         const sentence = ctx.sentences[namingAt++];
@@ -241,16 +356,37 @@
         ...D.table.candidates(scope.allCards, { seed: seedOffset + variant, factOf: (source) => factBySource.get(source) }),
         ...(D.tableNotes ? D.tableNotes.candidates(scope.allCards, { seed: seedOffset + variant, isDeck: scope.isDeck }) : []),
       ]),
-      list: D.assembly.listFamily(set, D.lists ? D.lists.candidates(scope.allCards, { seed: seedOffset + variant }) : []),
-      number: D.assembly.listFamily(set, D.numbers ? D.numbers.candidates(scope, { seed: seedOffset + variant }) : []),
+      list: D.assembly.listFamily(set, D.lists ? [
+        ...D.lists.candidates(scope.allCards, { seed: seedOffset + variant }),
+        ...(D.lists.topicQuestions ? D.lists.topicQuestions(scope, { seed: seedOffset + variant, variant }) : []),
+      ] : []),
+      number: (() => {
+        const nextNumber = D.assembly.listFamily(set, D.numbers ? D.numbers.candidates(scope, { seed: seedOffset + variant }) : []);
+        let numberTaken = (options.avoid || []).filter((q) => q && q.badge === 'Multiple Choice • Number').length;
+        const cap = (options.reviewOf || []).length ? 0 : variant === 0 ? 2 : 1;
+        return () => numberTaken < cap && nextNumber() && ++numberTaken > 0;
+      })(),
       fact: nextFact,
     };
     // Worked questions come from the rule cards the student sees (opts.cards; mined cards otherwise), each kind in
     // turn; the variant and seed choose other instances for the practice test and for "New quiz".
     // (A card that is itself a rule carries `rule`; a definition card that also states one carries `teaches`.)
-    const ruleCards = (Array.isArray(options.cards) ? options.cards : scope.allCards).filter((c) => c && (c.rule || c.teaches));
+    const baseRuleCards = (Array.isArray(options.cards) ? options.cards : scope.allCards).filter((c) => c && (c.rule || c.teaches));
+    const extraRuleCards = D.worked && D.worked.extractRuleCards
+      ? D.worked.extractRuleCards(scope, { lines: options.lines, input })
+      : [];
+    const ruleCards = [...baseRuleCards, ...extraRuleCards];
     const workedList = D.worked && ruleCards.length ? D.worked.build(ruleCards, { seed: seedOffset, variant }) : [];
-    const workedRoom = Math.ceil(maxQuestions * MAX_WORKED_SHARE);
+    const dbOnlyWorked = !baseRuleCards.length && ruleCards.length > 0 && ruleCards.every((c) => c.rule && c.rule.kind === 'db');
+    const setOnlyWorked = ruleCards.length > 0 && ruleCards.every((c) => {
+      const r = c.rule || c.teaches;
+      return r && /^(?:set|set-extra|count)$/.test(r.kind);
+    });
+    const workedCap = dbOnlyWorked ? (variant === 0 ? 0 : 2) : setOnlyWorked && variant === 0 ? 3 : Infinity;
+    const reviewHasWorked = (options.reviewOf || []).some((q) => /^Worked\b/.test(q.badge || ''));
+    const workedRoom = (options.reviewOf || []).length && !reviewHasWorked
+      ? 0
+      : Math.min(workedCap, Math.ceil(maxQuestions * MAX_WORKED_SHARE));
     const nextWorked = D.assembly.listFamily(set, workedList);
     let workedTaken = 0;
     fromSlidesOrCards.worked = () => workedTaken < workedRoom && nextWorked() && ++workedTaken > 0;

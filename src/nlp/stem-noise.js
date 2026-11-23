@@ -216,9 +216,9 @@
   }
   /** Prose read as math: "$it is in 1NF$", "$Sis a$": a $...$ span holds running words. */
   const wordsInMath = (text) => String(text || '').split('$').some((part, i) => i % 2 === 1 && proseInMath(part));
-  // A worked example's own talk: "if we assign the product to ...", "In the earlier example, ...", "values[i]".
+  // A worked example's own talk: "if we assign the product to ...", "In the earlier example, ...", "values[i]", "A[low..high]".
   const EXAMPLE_TALK_RE =
-    /\b(?:if|suppose)\s+we\b|\bwe\s+(?:would|could|might)\b|\b(?:in|from)\s+(?:the|this|that|our)\s+(?:(?:earlier|previous|last|above|first|second|next)\s+)?example\b|\b[A-Za-z_]\w*\[[^\]\s]{1,8}\]/i;
+    /\b(?:if|suppose)\s+we\b|\bwe\s+(?:would|could|might)\b|\b(?:in|from)\s+(?:the|this|that|our)\s+(?:(?:earlier|previous|last|above|first|second|next)\s+)?example\b|\b[A-Za-z_]\w*\[[^\]\s]{1,16}\]/i;
   // "THE EMPTY SET There is a special set ...": a run-in heading set in capitals before the sentence.
   const RUN_IN_HEADING_RE = /^(?:[A-Z][A-Z'’-]+[,:]?\s+)*[A-Z][A-Z'’-]+[,:]?\s+(?=[A-Z][a-z])/;
 
@@ -230,11 +230,22 @@
     return m && m[0].trim().split(/\s+/).length >= 2 ? s.slice(m[0].length) : s;
   }
 
+  const hasDoubledWord = (text) => {
+    const proseText = String(text || '').replace(/\$[^$\n]+\$/g, ' ').replace(/`[^`]*`/g, ' ');
+    for (const m of proseText.matchAll(/\b([A-Za-z]+)\s+([A-Za-z]+)\b/g)) {
+      const a = m[1].toLowerCase();
+      const b = m[2].toLowerCase();
+      if (a !== b || a === 'had' || a === 'that' || a === 'equi') continue;
+      if (/^[A-Z]+$/.test(m[1]) || /^[A-Z]+$/.test(m[2])) continue;
+      return true;
+    }
+    return false;
+  };
   /**
-   * Does the text carry extraction debris (a kept line-break hyphen, a run-in heading, a doubled cell, words read
+   * Does the text carry extraction debris (a kept line-break hyphen, a run-in heading, a doubled cell or word, words read
    * as math)? isWord (optional): does the scope print this word, to recognise "char- acters" as "characters".
    */
-  const hasExtractionDebris = (text, isWord) => DEBRIS_RES.some((re) => re.test(String(text || ''))) || wordsInMath(text) || hasSplitWord(text, isWord);
+  const hasExtractionDebris = (text, isWord) => DEBRIS_RES.some((re) => re.test(String(text || ''))) || wordsInMath(text) || hasSplitWord(text, isWord) || hasDoubledWord(text);
   /** Does the sentence narrate a worked example rather than state a fact? */
   const isExampleTalk = (text) => EXAMPLE_TALK_RE.test(String(text || ''));
 

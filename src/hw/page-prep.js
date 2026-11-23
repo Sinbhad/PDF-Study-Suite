@@ -127,6 +127,197 @@
 
   const keyOf = (b) => `${b.x},${b.y},${b.w},${b.h}`;
 
+  const ILLUM_DIFF_THRESHOLD = 24;
+  const MIN_PAPER_BG = 50;
+
+  /** Percentile (0..1) of `src` by subsampled histogram. */
+  function pagePercentile(src, pct) {
+    const hist = new Uint32Array(256);
+    let n = 0;
+    for (let i = 0; i < src.length; i += 5) {
+      hist[src[i]]++;
+      n++;
+    }
+    const want = n * pct;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= want) return v;
+    }
+    return 255;
+  }
+
+  /** Coarse 80th-percentile paper grid (gw x gh, block size bs) and uneven-lighting flag. */
+  function coarsePaperGrid(src, w, h) {
+    const bs = Math.max(24, Math.min(48, Math.round(Math.min(w, h) / 14)));
+    const gw = Math.ceil(w / bs);
+    const gh = Math.ceil(h / bs);
+    const raw = new Float32Array(gw * gh);
+    const hist = new Uint32Array(256);
+    let minL = 255;
+    let maxL = 0;
+    let valid = 0;
+    for (let by = 0; by < gh; by++) {
+      const y0 = by * bs;
+      const y1 = Math.min(h, y0 + bs);
+      for (let bx = 0; bx < gw; bx++) {
+        const x0 = bx * bs;
+        const x1 = Math.min(w, x0 + bs);
+        const area = (x1 - x0) * (y1 - y0);
+        hist.fill(0);
+        for (let y = y0; y < y1; y++) {
+          const o = y * w;
+          for (let x = x0; x < x1; x++) hist[src[o + x]]++;
+        }
+        const want = area * 0.8;
+        let v = 0;
+        for (let acc = hist[0]; acc < want && v < 255;) acc += hist[++v];
+        raw[by * gw + bx] = v;
+        if (v >= MIN_PAPER_BG) {
+          valid++;
+          if (v < minL) minL = v;
+          if (v > maxL) maxL = v;
+        }
+      }
+    }
+    // Edge-preserving 3x3 median: smooth isolated ink blocks without blurring sharp shadow steps
+    const grid = new Float32Array(gw * gh);
+    for (let by = 0; by < gh; by++) {
+      for (let bx = 0; bx < gw; bx++) {
+        const center = raw[by * gw + bx];
+        const nb = [];
+        const same = [];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const yy = by + dy;
+            const xx = bx + dx;
+            if (yy >= 0 && yy < gh && xx >= 0 && xx < gw) {
+              const v = raw[yy * gw + xx];
+              nb.push(v);
+              if (Math.abs(v - center) <= 0.35 * Math.max(v, center)) same.push(v);
+            }
+          }
+        }
+        const pool = same.length >= 4 ? same : nb;
+        pool.sort((a, b) => a - b);
+        grid[by * gw + bx] = pool[pool.length >> 1];
+      }
+    }
+    return { grid, gw, gh, bs, uneven: valid >= 4 && maxL - minL >= ILLUM_DIFF_THRESHOLD };
+  }
+
+  /**
+   * Two-pass integral-image local illumination normalization for desk-lamp shadows and uneven
+   * phone photos. Preserves genuine dark-page polarity and dark scan/desk edges (< MIN_PAPER_BG).
+   * @param {Uint8Array} gray
+   * @param {number} w
+   * @param {number} h
+   * @returns {Uint8Array}
+   */
+  function normaliseIllumination(gray, w, h) {
+    if (!gray || w < 32 || h < 32) return gray;
+    const F = need('hwFlatten', './page-flatten.js');
+    const dark = !!(F && F.isDarkPage && F.isDarkPage(gray) && pagePercentile(gray, 0.85) < 140);
+    const src = dark ? gray.map((g) => 255 - g) : gray;
+    const { grid, gw, gh, bs, uneven } = coarsePaperGrid(src, w, h);
+    if (!uneven) return gray;
+
+    // Identify coarse cells straddling a sharp cast-shadow step so shadow paper isn't treated as ink
+    const cellMin = new Float32Array(gw * gh);
+    const cellMax = new Float32Array(gw * gh);
+    for (let by = 0; by < gh; by++) {
+      for (let bx = 0; bx < gw; bx++) {
+        let lo = 255;
+        let hi = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const yy = by + dy;
+            const xx = bx + dx;
+            if (yy >= 0 && yy < gh && xx >= 0 && xx < gw) {
+              const v = grid[yy * gw + xx];
+              if (v >= MIN_PAPER_BG && v < lo) lo = v;
+              if (v > hi) hi = v;
+            }
+          }
+        }
+        cellMin[by * gw + bx] = lo < 255 ? lo : grid[by * gw + bx];
+        cellMax[by * gw + bx] = hi;
+      }
+    }
+
+    const stride = w + 1;
+    const paperSum = new Float64Array(stride * (h + 1));
+    const paperCnt = new Int32Array(stride * (h + 1));
+    const estAt = new Float32Array(w * h);
+
+    // Pass 1: classify non-ink paper pixels against the coarse local grid and accumulate 2D integral tables
+    for (let y = 0; y < h; y++) {
+      const by = Math.min(gh - 1, Math.floor(y / bs));
+      const curO = (y + 1) * stride;
+      const prevO = y * stride;
+      const yUp = Math.max(0, y - bs);
+      const yDn = Math.min(h - 1, y + bs);
+      let rowPS = 0;
+      let rowPC = 0;
+      for (let x = 0; x < w; x++) {
+        const bx = Math.min(gw - 1, Math.floor(x / bs));
+        const ci = by * gw + bx;
+        let bgEst = grid[ci];
+        const idx = y * w + x;
+        const val = src[idx];
+        const lo = cellMin[ci];
+        const hi = cellMax[ci];
+        if (hi >= 1.45 * lo && lo >= MIN_PAPER_BG && val < 0.72 * bgEst && val >= 0.75 * lo && val <= 1.32 * lo) {
+          const xLt = Math.max(0, x - bs);
+          const xRt = Math.min(w - 1, x + bs);
+          let match = 0;
+          if (src[y * w + xLt] >= 0.75 * lo && src[y * w + xLt] <= 1.32 * lo) match++;
+          if (src[y * w + xRt] >= 0.75 * lo && src[y * w + xRt] <= 1.32 * lo) match++;
+          if (src[yUp * w + x] >= 0.75 * lo && src[yUp * w + x] <= 1.32 * lo) match++;
+          if (src[yDn * w + x] >= 0.75 * lo && src[yDn * w + x] <= 1.32 * lo) match++;
+          if (match >= 2) bgEst = lo;
+        }
+        estAt[idx] = bgEst;
+        if (bgEst >= MIN_PAPER_BG && val >= Math.max(MIN_PAPER_BG, 0.72 * bgEst)) {
+          rowPS += val;
+          rowPC += 1;
+        }
+        paperSum[curO + x + 1] = paperSum[prevO + x + 1] + rowPS;
+        paperCnt[curO + x + 1] = paperCnt[prevO + x + 1] + rowPC;
+      }
+    }
+
+    // Pass 2: normalize by local paper average via the integral image, keeping dark borders intact
+    const radius = Math.max(16, Math.min(48, Math.round(Math.min(w, h) / 16)));
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - radius);
+      const y1 = Math.min(h, y + radius + 1);
+      const r0 = y0 * stride;
+      const r1 = y1 * stride;
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - radius);
+        const x1 = Math.min(w, x + radius + 1);
+        const idx = y * w + x;
+        const est = estAt[idx];
+        if (est < MIN_PAPER_BG) {
+          out[idx] = dark ? 255 - src[idx] : src[idx];
+          continue;
+        }
+        const cnt = paperCnt[r1 + x1] - paperCnt[r0 + x1] - paperCnt[r1 + x0] + paperCnt[r0 + x0];
+        const meanBg = cnt > 0
+          ? (paperSum[r1 + x1] - paperSum[r0 + x1] - paperSum[r1 + x0] + paperSum[r0 + x0]) / cnt
+          : est;
+        // Guard sharp cast-shadow boundaries from averaging across into the bright side
+        const localBg = Math.abs(meanBg - est) > 0.22 * est ? est : meanBg;
+        let v = localBg >= MIN_PAPER_BG ? Math.round((src[idx] / localBg) * 245) : src[idx];
+        v = v <= 0 ? 0 : v >= 255 ? 255 : v;
+        out[idx] = dark ? 255 - v : v;
+      }
+    }
+    return out;
+  }
+
   /**
    * Final reading-order list of boxes to recognise.
    * @returns {{bin:object, lines:{index:number, box:object, regions:{box:object}[]}[], medH:number, inverted:boolean}}
@@ -136,7 +327,8 @@
     const clean = need('hwClean', './clean.js');
     const split = need('hwLineSplit', './line-split.js');
     const slant = need('hwSlantSplit', './slant-split.js'); const isl = need('hwIslands', './islands.js');
-    const { flat, inverted } = F.flatten(gray, width, height);
+    const lit = normaliseIllumination(gray, width, height);
+    const { flat, inverted } = F.flatten(lit, width, height);
     const thr = F.inkThreshold(flat, inverted);
     const weak = F.weakThreshold(flat, thr);
     const mask = clean.inkMask(flat, width, height, thr, weak);
@@ -160,7 +352,10 @@
     const regionOf = new Map();
     fitted.boxes.forEach((b, i) => regionOf.set(keyOf(b), i));
     // a printed letterhead on a handwritten page is not read; a page that is all print is, and is marked as such
-    const { lines, letterhead, printed } = need('hwPrintDetect', './print-detect.js').review(need('hwColumns', './columns.js').lines(fitted.boxes, lineH), { comps: mask.comps, owner: fitted.owner, regionOf, height });
+    const { lines, letterhead, printed } = need('hwPrintDetect', './print-detect.js').review(
+      need('hwColumns', './columns.js').lines(fitted.boxes, lineH),
+      { comps: mask.comps, owner: fitted.owner, regionOf, height, width, flat }
+    );
     const heights = lines.map((l) => l.box.h);
     if (heights.length >= 3) medH = median(heights);
     return { bin, lines, medH, inverted, thr, weak, flat, label: mask.label, comps: mask.comps, owner: fitted.owner, regionOf, leaves: long, letterhead, printed };
@@ -226,6 +421,6 @@
     return clean.normaliseCrop({ data, w: cw, h: ch }, p.flat ? false : p.inverted);
   }
 
-  PDFStudy.hwPagePrep = { plan, cropFor };
+  PDFStudy.hwPagePrep = { plan, cropFor, normaliseIllumination };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.hwPagePrep;
 })(typeof self !== 'undefined' ? self : typeof globalThis !== 'undefined' ? globalThis : this);

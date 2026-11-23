@@ -27,11 +27,12 @@
         const answer = right[(hash(`${x}${y}${want}|${seed}`) + variant) % right.length];
         const shown = [answer, ...wrong.slice(0, 3)];
         const pages = (g) => (g.page ? ` (p. ${g.page})` : '');
+        const gateOption = (name) => `The ${name} gate`;
         const q = question({
           kind: 'gate-row', key: `${x}${y}|${want}|${answer.gate}`, label: 'Gates', card, seed,
           stem: `With inputs \`X = ${x}\` and \`Y = ${y}\`, which gate outputs ${want}?`,
-          answer: answer.gate, wrong: wrong.map((g) => g.gate),
-          explanation: `With X = ${x} and Y = ${y}: ${shown.map((g) => `${g.gate} gives ${gr().output(g.gate, x, y)}${pages(g)}`).join('; ')}.`,
+          answer: gateOption(answer.gate), wrong: wrong.map((g) => gateOption(g.gate)),
+          explanation: `With X = ${x} and Y = ${y}: ${shown.map((g) => `${gateOption(g.gate)} gives ${gr().output(g.gate, x, y)}${pages(g)}`).join('; ')}.`,
         });
         if (q) {
           out.push(q);

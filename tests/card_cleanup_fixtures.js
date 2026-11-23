@@ -257,6 +257,88 @@ function run() {
     !nestedVascular.some((c) => c.front === 'Venous' || c.front === 'Arterial'),
     fronts(nestedVascular));
 
+  // Regression guards: parallel case deduplication, ellipsis lead-in & inline sub-bullet splitting, uniform assay table qualification, equals-fragment folding.
+  const parallelGroupCards = S.flashcardEngine.extractSlideFlashcards([
+    { slideNumber: 1, title: 'Overview', bullets: ['Valve maintenance guide'] },
+    {
+      slideNumber: 12,
+      title: 'Pump Alpha',
+      bullets: ['Indications', 'Clean water: bronze impeller', 'Slurry: hardened steel', 'Not rated for corrosive acids'],
+      nestedBullets: nested([[0, 'Indications'], [1, 'Clean water: bronze impeller'], [1, 'Slurry: hardened steel'], [1, 'Not rated for corrosive acids']]),
+    },
+    {
+      slideNumber: 13,
+      title: 'Pump Beta',
+      bullets: ['Mechanism', 'Cavitation onset, leading to….', 'Direct erosion of vane tips', 'Dosing notes', '• bronze: o resist scale – long service life o avoid acids'],
+      nestedBullets: nested([[0, 'Mechanism'], [1, 'Cavitation onset, leading to….'], [2, 'Direct erosion of vane tips'], [0, 'Dosing notes'], [1, '• bronze: o resist scale – long service life o avoid acids']]),
+    },
+    {
+      slideNumber: 14,
+      title: 'Pump Gamma',
+      bullets: ['Baffle plate = very thin and porous', 'direct flow path across filter'],
+      nestedBullets: nested([[0, 'Baffle plate = very thin and porous'], [1, 'direct flow path across filter']]),
+    },
+    {
+      slideNumber: 15,
+      title: 'Stand-alone note',
+      bullets: ['Check valve: prevents backward flow cleanly under low intake', 'Mesh screen = very thin and coarse'],
+      nestedBullets: nested([[0, 'Check valve: prevents backward flow cleanly under low intake'], [0, 'Mesh screen = very thin and coarse']]),
+    },
+  ]);
+  const pgText = fronts(parallelGroupCards);
+  check('cards: parallel sub-label cases avoid duplication in group card, ellipsis lead-in merges, inline "o " splits, and equals fragment folds child',
+    parallelGroupCards.some((c) => c.front === 'Pump Alpha — Clean water') &&
+    !parallelGroupCards.some((c) => c.front === 'Pump Alpha — Indications' && /Clean water/.test(c.back)) &&
+    parallelGroupCards.some((c) => c.front === 'Pump Alpha — Indications' && /corrosive acids/.test(c.back)) &&
+    parallelGroupCards.some((c) => c.front === 'Pump Beta — Mechanism' && /leading to direct erosion/.test(c.back)) &&
+    parallelGroupCards.some((c) => c.front === 'Pump Beta — Dosing notes' && !/\bo\s+resist|  - •/.test(c.back) && /• bronze:\n  - resist scale/.test(c.back)) &&
+    parallelGroupCards.some((c) => c.front === 'Baffle plate' && /very thin and porous; direct flow path/.test(c.back)) &&
+    !parallelGroupCards.some((c) => c.front === 'Mesh screen'),
+    pgText);
+
+  const timeAssayCards = S.tableCards.rowCards({
+    header: ['Assay', 'Time frame p.i.', 'Sample', 'Assay target'],
+    rows: [['QuickStrip', '5d → resolution', 'Serum', 'Host antibodies'], ['Direct Culture', '2d → abx', 'Urine', 'Live agent']],
+  }, { subject: 'Pathogen Zeta' });
+  check('table: diagnostic assay table with time-course column qualifies all columns consistently',
+    timeAssayCards.some((c) => c.front === 'QuickStrip (Pathogen Zeta) — Sample') &&
+    timeAssayCards.some((c) => c.front === 'QuickStrip (Pathogen Zeta) — Assay target'),
+    fronts(timeAssayCards));
+
+  const codeCardsMod = S.codeCards || (typeof require === 'function' ? require('../src/nlp/code-cards.js') : null);
+  const ellipsisCode = codeCardsMod ? codeCardsMod.fromScope({
+    text: [
+      '**7.3 Common Array Algorithms**', '', '**7.3.1 Filling**', '',
+      'This loop fills an array with squares (0, 1, 4, 9, 16, ...).', '',
+      '```', 'for (int i = 0; i < values.length; i++)', '{', '  values[i] = i * i;', '}', '```', '',
+      '**7.3.2 Counting**', '', 'This loop counts items.', '',
+      '```', 'for (int i = 0; i < values.length; i++)', '{', '  count++;', '}', '```', '',
+      '**7.3.3 Summing**', '', 'This loop sums items.', '',
+      '```', 'for (int i = 0; i < values.length; i++)', '{', '  total += values[i];', '}', '```',
+    ].join('\n'),
+    lines: null,
+    startPage: 368,
+  }) : [];
+  const calloutSyntax = S.boxedCards.fromBlocks([
+    { kind: 'syntax', title: 'Syntax 5.2', pageNumber: 229, body: 'Comparisons These quantities are compared. Check that you have the right direction: > (greater than) or < (less than) One of: == != < <= > >= (See Table 1.)' },
+    { kind: 'table', pageNumber: 62, header: ['Gate primitive', 'Example instance'], rows: [['and', 'and (F, X, Y);'], ['not', 'not (F, Y);']] },
+    { kind: 'table', pageNumber: 62, header: ['VHDL logic operator', 'Example'], rows: [['not', 'F <= not X;'], ['and', 'F <= X and Y;']] },
+  ], {
+    lines: [
+      { pageNumber: 62, kind: 'heading', text: '**Verilog Primitives for Combinational logic gates**' },
+      { pageNumber: 62, kind: 'table', text: 'Gate primitive | Example instance' },
+      { pageNumber: 62, kind: 'heading', text: '**VHDl Predefined logic Operators**' },
+      { pageNumber: 62, kind: 'table', text: 'VHDL logic operator | Example' },
+    ],
+  });
+  check('cards: code-card description preserves inline ellipsis, multi-column syntax dump is suppressed, and HDL tables qualify Verilog vs VHDL',
+    (!codeCardsMod || ellipsisCode.some((c) => /squares \(0, 1, 4, 9, 16, \.\.\.\)\./.test(c.back))) &&
+    !calloutSyntax.cards.some((c) => /Syntax 5\.2 — syntax/.test(c.front)) &&
+    calloutSyntax.cards.some((c) => c.front === 'and (Verilog) — Example instance') &&
+    calloutSyntax.cards.some((c) => c.front === 'and (VHDL) — Example') &&
+    calloutSyntax.cards.some((c) => c.front === 'not (VHDL) — Example'),
+    JSON.stringify([ellipsisCode.map((c) => c.back), calloutSyntax.cards.map((c) => c.front)]));
+
   return results;
 }
 

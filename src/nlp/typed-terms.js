@@ -51,7 +51,11 @@
     let s = nfkc(text).replace(/\$/g, '');
     // An identifier written in CamelCase is its words: "ArrayIndexOutOfBounds" -> "Array Index Out Of Bounds".
     s = s.replace(/[A-Za-z]+/g, (w) => (w.length >= MIN_CAMEL_LENGTH && (w.match(/[a-z][A-Z]/g) || []).length >= 2 ? w.replace(/([a-z])([A-Z])/g, '$1 $2') : w));
-    s = s.toLowerCase().replace(/[’'`]/g, '').replace(EDGE_PUNCT_RE, '');
+    s = s.toLowerCase()
+      .replace(/([a-z0-9])[’']s(?=\b)/g, '$1')
+      .replace(/([a-z0-9]s)[’'](?=\s|$)/g, '$1')
+      .replace(/[’'`]/g, '')
+      .replace(EDGE_PUNCT_RE, '');
     // A sign closing a name is part of it ("CD4-", "Na+"), not a hyphen.
     s = s.replace(/([a-z0-9])[-−](?=\s|$)/g, '$1−');
     // An article opens the answer ("a pressure valve"); "the" is dropped anywhere. A letter inside a name stays: the
@@ -199,24 +203,46 @@
     });
   }
 
+  /** Optional parenthetical forms of `text` that do not collide with any `others` or `shown` term. */
+  function safeParentheticalForms(text, conflicts) {
+    const out = [];
+    const strip = (s) => String(s || '').replace(/\s*\([^()]{1,40}\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = String(text || '').match(/^([^()]*?)\s*\(([^()]{2,35})\)(.*)$/);
+    if (!m) return out;
+    const base = `${m[1]} ${m[3]}`.replace(/\s+/g, ' ').trim();
+    const inner = m[2].trim();
+    const collides = (cand) => {
+      const cw = termWords(cand);
+      if (!cw.length) return true;
+      return conflicts.some((c) => matches(cw, c) || matches(cw, strip(c)));
+    };
+    if (base && termWords(base).length && !collides(base)) out.push(base);
+    if (/^[A-Za-z0-9-]{2,12}$/.test(inner) && !collides(inner)) out.push(inner);
+    return out;
+  }
+
   function checkTerm(q, typed) {
     const words = termWords(typed);
     if (!words.length) return result(false, 'empty', 'Type an answer first.');
     const answer = String(q.answer).trim();
     const accepted = [q.answer, ...(q.accept || [])].filter((a) => termWords(a).length);
     const others = (q.others || []).filter((o) => termWords(o).length && !accepted.some((a) => matches(termWords(o), a)));
+    const shown = q.shown || [];
+    const conflicts = [...others, ...shown];
+    const parenForms = accepted.flatMap((a) => safeParentheticalForms(a, conflicts));
+    const exactAccepted = [...accepted, ...parenForms];
     const checks = q.checks || {};
     const near = new Set((checks.near || []).map((w) => String(w).toLowerCase()));
-    if (accepted.some((a) => matches(words, a))) return result(true, 'right', 'Correct.');
+    if (exactAccepted.some((a) => matches(words, a))) return result(true, 'right', 'Correct.');
     if (others.some((o) => matches(words, o))) return result(false, 'other', 'Not quite: that is another term from this section.');
-    if ((q.shown || []).some((s) => matches(words, s))) return result(false, 'shown', 'Not quite: that name is already in the question.');
+    if (shown.some((s) => matches(words, s))) return result(false, 'shown', 'Not quite: that name is already in the question.');
     const qualified = result(true, 'qualified', `Correct — the material's term is ${answer}.`);
     // A shorter name of the answer that no other term reads as too.
-    if (accepted.some((a) => looseMatch(words, a)) && !others.some((o) => looseMatch(words, o))) return qualified;
+    if (exactAccepted.some((a) => looseMatch(words, a)) && !others.some((o) => looseMatch(words, o))) return qualified;
     // The answer with a qualifier the material does not need ("binary relation" for "relation").
-    if (accepted.some((a) => withQualifier(words, a, others, checks.looseHead))) return qualified;
+    if (exactAccepted.some((a) => withQualifier(words, a, others, checks.looseHead))) return qualified;
     // One slip is forgiven in a long enough word, unless the slip lands as close to another term.
-    if (accepted.some((a) => oneSlip(words, a, near)) && !others.some((o) => oneSlip(words, o, new Set()))) {
+    if (exactAccepted.some((a) => oneSlip(words, a, near)) && !others.some((o) => oneSlip(words, o, new Set()))) {
       return result(true, 'spelled', `Correct — spelled ${answer}.`);
     }
     return result(false, 'wrong', 'Not quite.');

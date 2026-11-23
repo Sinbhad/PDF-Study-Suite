@@ -38,6 +38,7 @@
   const checksOf = (answer, ctx) => shape().checksOf(answer, ctx.text);
 
   const BLANK = '________';
+  const LIST_BLANK_RE = /,\s*_{4,}\s*(?:,|and\b|or\b)|_{4,}\s*,\s*[^,]{1,40},\s*(?:and|or)\b|\b(?:and|or)\s+_{4,}\s*[.,;]?\s*$/i;
   const MAX_ANSWER_WORDS = 4;
   const MIN_DEFINITION_WORDS = 4;
   const MAX_DEFINITION_WORDS = 45;
@@ -103,6 +104,7 @@
   function blankRefusal(answer, before, after, source, ctx, minWords) {
     const rest = `${before} ${after}`;
     if (HEDGE_RE.test(source)) return 'hedged';
+    if (LIST_BLANK_RE.test(mt().mask(`${before}${BLANK}${after}`).text)) return 'list blank';
     if (sn().isExampleTalk(source) || sn().hasUnresolvedReference(`${before}${BLANK}${after}`)) return 'example or reference';
     if (cloze().informativeWords(mt().mask(rest).text) < minWords) return 'thin stem';
     if (leakedWords(answer, rest).length) return 'answer word in stem';
@@ -193,9 +195,10 @@
   /** Why a definition cannot be asked "which term is defined as" ('' when it can). */
   function definedRefusal(fact, def, ctx) {
     const n = words(def).length;
+    if (/^(?:non|anti|pre|pro|sub|not|no|all|any|none)$/i.test(String(fact.term || '').trim())) return 'prefix or bare quantifier';
     if (leakedWords(fact.term, def).length) return 'definition shares a word with its term';
     if (n < MIN_DEFINITION_WORDS || n > MAX_DEFINITION_WORDS) return `${n} words`;
-    if (LEADING_PRONOUN_RE.test(def) || sn().hasUnresolvedReference(def)) return 'leans on another sentence';
+    if (LEADING_PRONOUN_RE.test(def) || sn().hasUnresolvedReference(def) || sn().isExampleTalk(def) || sn().hasExtractionDebris(def)) return 'leans on another sentence';
     if (HEDGE_RE.test(def)) return 'hedged';
     if (!statements().isDefinitionText(def)) return 'not a definition';
     if (headUnnamed(fact.term, def, ctx)) return 'generic head not in the definition';

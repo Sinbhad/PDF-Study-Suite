@@ -455,5 +455,60 @@ const qSum = summarizer.summarizeSlides(qTitleDeck, 4);
 check('summarizer: question-form topic titles are never prepended onto slide overview statements',
   !qSum.overviewSentences.some((s) => /\?\s*—/.test(s)), JSON.stringify(qSum.overviewSentences));
 
+// ---------- 12. Wrapped bold spans, prepositional/caption filters, subsection placement, transition unwrapping & divider skips ----------
+const wrapTerms = kt.boldTerms([
+  'A **free**-**standing** pump and **binary** **search** valve are needed.',
+  '**By different names** a pump is known, and **In the set state** it runs.',
+  '**Truth Table for the Function** appears below.',
+].join('\n'));
+check('key-terms: wrapped bold spans rejoin and prepositional or caption spans are rejected',
+  wrapTerms.includes('free-standing') && wrapTerms.includes('binary search') && !wrapTerms.includes('binary') &&
+  !wrapTerms.includes('By different names') && !wrapTerms.includes('In the set state') && !wrapTerms.includes('Truth Table for the Function'),
+  JSON.stringify(wrapTerms));
+const rankTerms = kt.rank({ text: 'Considerable practical interest attaches to considerable practical interest in logic circuits.', max: 6 });
+check('key-terms: editorial filler modifiers ("Considerable practical interest") stay off keyTerms',
+  !rankTerms.some((t) => /considerable practical interest/i.test(t)) && !kt.realTerm('Considerable practical interest'),
+  JSON.stringify(rankTerms));
+
+check('deck-terms: circular and organ-category dash bullets do not become standalone definitions',
+  !dtMod.labelledDefinition('Valve assembly: metal valve assembly in the line') &&
+  !dtMod.labelledDefinition('**Kidney failure – glomerular filtration drop**'));
+
+const transBook = bo.build([
+  '1.1.4 Precedence Rules',
+  'However, negation binds tighter than conjunction in compound statements.',
+  '1.1.5 Common Pitfalls',
+  'See Common Error 1.1 before writing string comparisons in branches.',
+].join('\n'), {
+  startPage: 10, endPage: 11,
+  didacticBlocks: [{ kind: 'sidebar', category: 'Common Error', id: 'ce1', title: 'Common Error 1.1', body: 'Comparing Objects\nNever use == to compare string contents.', pageNumber: 10 }],
+});
+const pitSec = transBook.sections.find((s) => s.title === '1.1.5 Common Pitfalls');
+const precSec = transBook.sections.find((s) => s.title === '1.1.4 Precedence Rules');
+check('book-placement & outline: referenced Common Error settles in citing section and editorial transition unwraps cleanly',
+  Boolean(pitSec && pitSec.blocks.some((b) => /Comparing Objects|Never use ==/.test(`${b.title} ${b.body}`))) &&
+  Boolean(precSec && precSec.statements.some((st) => /^Negation binds tighter than conjunction/.test(st.text))),
+  JSON.stringify(transBook.sections));
+
+const dividerDeck = [
+  { slideNumber: 2, title: 'Left Side -> Right Side / But First… A bit of Review', bullets: ['Just a quick warmup!'] },
+  { slideNumber: 3, title: 'If you take one thing away from this lecture', bullets: ['Check gauges daily.'] },
+  { slideNumber: 4, title: 'Booster Pumps', nestedBullets: [
+    snb('Seal Type', 0, false),
+    { text: '**Dry seal**', formattedText: '**Dry seal**', level: 1, x0: 40, topY: 120, fontSize: 14, glyph: false, layoutColumn: 1 },
+    { text: 'Runs with nitrogen purge gas to eliminate liquid leakage.', formattedText: 'Runs with nitrogen purge gas to eliminate liquid leakage.', level: 0, x0: 40, topY: 140, fontSize: 14, glyph: true, layoutColumn: 1 },
+    snb('High pressure →', 0, false),
+    snb('rapid wear of brass bushings.', 0, false),
+    snb('My cat Luna watches pumps spin all afternoon.', 0, false),
+  ] },
+];
+const divOut = dout.build(dividerDeck);
+const divText = JSON.stringify(divOut);
+check('deck-sections & outline: transition dividers and anecdote quips skip while bold column headings and arrow wraps repair',
+  !/Left Side|take one thing away|cat Luna/.test(divText) &&
+  /High pressure → rapid wear of brass bushings/.test(divText) &&
+  divOut.sections[0].topics[0].slides[0].bullets.some((b) => /Dry seal/.test(b.text) && b.children.some((c) => /nitrogen purge/.test(c))),
+  divText);
+
 console.log(`${failed ? 'FAIL' : 'PASS'}  summary fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

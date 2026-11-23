@@ -1,7 +1,7 @@
 /**
  * Math Extraction Fixtures (node tests/math_fixtures.js, or tests/quality.html): glyph repair for
  * Mathematical Pi / Symbol / PUA fonts, super/subscripts, rule-based stacked fractions, lim / ∑ / ∫ bounds,
- * radicals and code rows, all emitted as `$...$` / `$$...$$` TeX per the swarm math contract.
+ * radicals and code rows, all emitted as `$...$` / `$$...$$` TeX per the TeX math contract.
  */
 (function (root) {
   const IS_NODE = typeof module !== 'undefined' && module.exports && typeof require === 'function';
@@ -180,11 +180,47 @@
     check('STIXGeneral is a text face, not a math font', !G.familyInfo('AAAAJV+STIXGeneral-Regular').isMath && G.familyInfo('AAAABF+STIXMath-Regular').isMath);
   }
 
+  function checkCurrencyAndQuotes(S, check) {
+    const pq = lines(S, [
+      it('See why “', 72, 100), it('q', 112, 100, 'i', 10, 6), it(' is true for ', 120, 100),
+      it('p”', 176, 100, 'i', 10, 10), it('.', 187, 100),
+    ]);
+    const spansIn = pq[0] ? (pq[0].formattedText.match(/\$([^$]+)\$/g) || []) : [];
+    check('typographic quotes stay outside $...$ spans',
+      pq.length === 1 && !spansIn.some((m) => /[“”"]/.test(m)) && pq[0].formattedText === 'See why “$q$ is true for $p$”.',
+      pq[0] && pq[0].formattedText);
+    const arc = lines(S, [it('“arcsin', 72, 100, 'r', 10, 34), it('x”', 110, 100, 'i', 10, 11)]);
+    check('leading quote detaches cleanly so trig fn becomes $\\arcsin x$',
+      arc.length === 1 && arc[0].formattedText === '“$\\arcsin x$”', arc[0] && arc[0].formattedText);
+    const price = lines(S, [
+      it('Delivery costs', 72, 100), it('$12.80', 142, 100), it('plus', 176, 100), it('$', 200, 100), it('100', 206, 100), it('deposit.', 226, 100),
+    ]);
+    check('prose currency ($12.80, $100) never opens a math span',
+      price.length === 1 && !price[0].hasMath && !/\$[^$\d]/.test(price[0].formattedText) &&
+      price[0].formattedText.includes('$12.80') && price[0].formattedText.includes('$100'),
+      price[0] && price[0].formattedText);
+    const highExp = lines(S, [
+      it('set', 72, 100, 'r', 10.5, 16), it('to 10', 92, 100, 'r', 10.5, 25),
+      it('−14', 118, 95.79, 'r', 8.4, 14), it('when checking.', 135, 100, 'r', 10.5, 65),
+    ]);
+    check('high raised exponent (-14 at 4.21pt above 10.5pt base) stays attached as 10^{-14}',
+      highExp.length === 1 && highExp[0].formattedText.includes('$10^{-14}$'), highExp[0] && highExp[0].formattedText);
+    const nestedParen = lines(S, [
+      it('For example,', 72, 100, 'r', 10, 56), it('∀', 132, 100, 's', 10, 6), it('x', 138, 100, 'i', 10, 5),
+      it('∈', 145, 100, 's', 10, 7), it('S', 154, 100, 'i', 10, 6), it('(', 160, 100, 'r', 10, 3),
+      it('P', 163, 100, 'i', 10, 6), it('(', 169, 100, 'r', 10, 3), it('x', 172, 100, 'i', 10, 5),
+      it(')) denotes', 177, 100, 'r', 10, 42),
+    ]);
+    check('nested closing parens balance cleanly inside $\\forall x \\in S(P(x))$',
+      nestedParen.length === 1 && nestedParen[0].formattedText.includes('$\\forall x \\in S(P(x))$ denotes'),
+      nestedParen[0] && nestedParen[0].formattedText);
+  }
+
   function runMathChecks() {
     const S = load();
     const results = [];
     const check = (name, ok, detail = '') => results.push({ name: `[math] ${name}`, ok: Boolean(ok), detail });
-    [checkGlyphs, checkScripts, checkFraction, checkOperators, checkCodeAndProse, checkComplex2D, checkComplements].forEach((fn) => {
+    [checkGlyphs, checkScripts, checkFraction, checkOperators, checkCodeAndProse, checkComplex2D, checkComplements, checkCurrencyAndQuotes].forEach((fn) => {
       try {
         fn(S, check);
       } catch (err) {

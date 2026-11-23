@@ -11,16 +11,18 @@
  */
 (function (root) {
   const PDFStudy = (root.PDFStudy = root.PDFStudy || {});
+  const need = (ns, file) => PDFStudy[ns] || (typeof require === 'function' ? require(file) : null);
 
   const WIDE = 3; // a stroke wider than this many letter heights is joined-up writing
   const ON_LINE = 0.12; // how far (in letter heights) a letter may sit off the fitted baseline or top line
   const LEVEL = 0.8; // share of letters that must sit on the baseline
   const TOPS = 0.75; // share of letters whose top is on one of the two top lines
   const DENSE = 0.6; // letters per letter-height of line width (print is about 1, cursive under 0.5)
-  const MIN_GLYPHS = 5;
+  const MIN_GLYPHS = 4;
   const PAGE_SHARE = 0.6; // share of readable boxes that must be print for a "printed page"
   const SMALL = 0.6; // small print: letters under this share of the handwriting's letter height
   const ZONE = 0.3; // a letterhead lies in the top (footer: bottom) share of the page
+  const MARGIN_ZONE = 0.15; // outer margin where isolated small printed timestamps sit
 
   const median = (a) => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
 
@@ -62,9 +64,23 @@
 
   /**
    * @param {{x0:number,y0:number,x1:number,y1:number}[]} strokes connected strokes owned by the box
-   * @returns {{glyphs:number, size:number, print:boolean}} size = typical letter height in px
+   * @param {{x:number,y:number,w:number,h:number}} box region bounding box
+   * @param {{data:Uint8Array|Uint8ClampedArray,w:number,h:number}|null} [gray] optional gray bitmap for stroke-width/slant checks
+   * @returns {{glyphs:number, size:number, print:boolean, kind?:string, diagram?:boolean, features?:object}}
    */
-  function measure(strokes, box) {
+  function measure(strokes, box, gray) {
+    const sd = need('hwStrokeDetect', './stroke-detect.js');
+    if (sd && typeof sd.classifyRegion === 'function') {
+      const cls = sd.classifyRegion(strokes, gray || null, box);
+      return {
+        glyphs: cls.glyphs,
+        size: cls.size,
+        print: cls.print,
+        kind: cls.kind,
+        diagram: cls.diagram,
+        features: cls.features,
+      };
+    }
     const size = median(strokes.map((s) => s.y1 - s.y0));
     const glyphs = strokes.filter((s) => s.y1 - s.y0 >= 0.5 * size);
     const out = { glyphs: glyphs.length, size, print: false };
@@ -106,7 +122,7 @@
 
   /**
    * @param {{index:number, box:object, regions:{box:object}[]}[]} lines reading-order lines from the page plan
-   * @param {{comps:object[], owner:Int32Array, regionOf:Map, height:number}} ctx strokes, their owning box, page height
+   * @param {{comps:object[], owner:Int32Array, regionOf:Map, height:number, width?:number, flat?:Uint8Array, gray?:Uint8Array}} ctx strokes, their owning box, page height
    * @returns {{lines:object[], letterhead:object[], printed:boolean}}
    */
   function review(lines, ctx) {
@@ -116,12 +132,14 @@
       if (!byBox.has(ctx.owner[k])) byBox.set(ctx.owner[k], []);
       byBox.get(ctx.owner[k]).push(c);
     });
+    const rawGray = ctx.flat || ctx.gray;
+    const gray = rawGray && ctx.width > 0 && ctx.height > 0 ? { data: rawGray, w: ctx.width, h: ctx.height } : null;
     let judged = 0; let printBoxes = 0;
     const handSizes = [];
     const info = lines.map((line) => {
       const ms = line.regions.map((r) => {
         const b = r.box;
-        return measure(byBox.get(ctx.regionOf.get(`${b.x},${b.y},${b.w},${b.h}`)) || [], b);
+        return measure(byBox.get(ctx.regionOf.get(`${b.x},${b.y},${b.w},${b.h}`)) || [], b, gray);
       });
       const able = ms.filter((m) => m.glyphs >= MIN_GLYPHS);
       judged += able.length;
@@ -129,20 +147,71 @@
       const print = able.length > 0 && able.every((m) => m.print);
       const hand = able.some((m) => !m.print);
       if (hand) handSizes.push(...able.filter((m) => !m.print).map((m) => m.size));
-      return { print, hand, size: median(able.map((m) => m.size)), y0: line.box.y, y1: line.box.y + line.box.h };
+      return { print, hand, ms, able, size: median(able.map((m) => m.size)), y0: line.box.y, y1: line.box.y + line.box.h };
     });
     const printed = judged >= 3 && printBoxes >= PAGE_SHARE * judged;
     const out = { lines, letterhead: [], printed };
     if (printed || !handSizes.length || !printBoxes) return out;
     const bodySize = median(handSizes);
+    // A small-print status/timestamp bar may contain one printed timestamp region beside tiny icons/dots
+    for (const f of info) {
+      if (!f.print && f.able.length && f.able.some((m) => m.print) && f.able.every((m) => m.size > 0 && m.size <= SMALL * bodySize)) {
+        f.print = true;
+        f.hand = false;
+      }
+    }
     const idx = lines.map((_, i) => i);
     const drop = new Set([
       ...runOf(idx, info, (f) => f.y1 <= ZONE * ctx.height, bodySize),
       ...runOf(idx.slice().reverse(), info, (f) => f.y0 >= (1 - ZONE) * ctx.height, bodySize),
     ]);
-    if (!drop.size) return out;
-    out.letterhead = lines.filter((_, i) => drop.has(i)).map((l) => l.box);
-    out.lines = lines.filter((_, i) => !drop.has(i)).map((l, index) => Object.assign({}, l, { index }));
+    // Also remove isolated small printed timestamps in the outer 15% top/bottom margin even past a handwritten heading
+    const partialKeep = new Map();
+    lines.forEach((line, i) => {
+      if (drop.has(i)) return;
+      const f = info[i];
+      const inMargin = f.y1 <= MARGIN_ZONE * ctx.height || f.y0 >= (1 - MARGIN_ZONE) * ctx.height;
+      if (!inMargin) return;
+      if (f.print && !f.hand && f.size > 0 && f.size <= SMALL * bodySize) {
+        drop.add(i);
+        return;
+      }
+      if (line.regions.length > 1) {
+        const keepRegs = [];
+        const droppedBoxes = [];
+        line.regions.forEach((r, ri) => {
+          const m = f.ms[ri];
+          const smallPrint = m && m.print && m.glyphs >= MIN_GLYPHS && m.size > 0 && m.size <= SMALL * bodySize;
+          if (smallPrint) droppedBoxes.push(r.box);
+          else keepRegs.push(r);
+        });
+        if (droppedBoxes.length && keepRegs.length) {
+          partialKeep.set(i, { keepRegs, droppedBoxes });
+        }
+      }
+    });
+    if (!drop.size && !partialKeep.size) return out;
+    const letterhead = [];
+    const keptLines = [];
+    lines.forEach((l, i) => {
+      if (drop.has(i)) {
+        letterhead.push(l.box);
+        return;
+      }
+      const pk = partialKeep.get(i);
+      if (pk) {
+        letterhead.push(...pk.droppedBoxes);
+        const x0 = Math.min(...pk.keepRegs.map((r) => r.box.x));
+        const y0 = Math.min(...pk.keepRegs.map((r) => r.box.y));
+        const x1 = Math.max(...pk.keepRegs.map((r) => r.box.x + r.box.w));
+        const y1 = Math.max(...pk.keepRegs.map((r) => r.box.y + r.box.h));
+        keptLines.push(Object.assign({}, l, { index: keptLines.length, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, regions: pk.keepRegs }));
+        return;
+      }
+      keptLines.push(Object.assign({}, l, { index: keptLines.length }));
+    });
+    out.letterhead = letterhead;
+    out.lines = keptLines;
     return out;
   }
 

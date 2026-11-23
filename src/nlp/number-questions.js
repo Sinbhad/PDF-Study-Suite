@@ -32,6 +32,7 @@
   ];
 
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+  const lowerFirst = (s) => String(s || '').replace(/^([A-Z])(?=[a-z])/, (c) => c.toLowerCase());
   const unitKey = (u) => {
     const low = String(u || '').toLowerCase();
     const hit = UNIT_KEYS.find(([re]) => re.test(low));
@@ -77,12 +78,17 @@
       if (parts.length >= 2 && subjects() && subjects().isGenericHeading(c.subject || parts[0], {}) && !subjects().isGenericHeading(parts[parts.length - 1], {})) {
         subject = parts[parts.length - 1].trim();
       }
+      const label = parts.length >= 2 ? parts[parts.length - 1].trim() : '';
+      const displayTarget = label && norm(label) !== norm(subject) ? `${subject} (${lowerFirst(label)})` : subject || front;
       for (const raw of back.split('\n')) {
         const text = raw.replace(/^•\s*/, '').trim();
         // A list card's front is its own question ("What are the key points of ...?"): the subject names the line.
-        const about = /\?$/.test(front) ? `this line about "${c.subject || c.topic}"` : `this line under "${front}"`;
+        const about = /\?$/.test(front)
+          ? `this finding about "${c.subject || c.topic}"`
+          : `this finding for "${displayTarget}"`;
+        const lineSource = `${front}: ${text}`;
         if (text) out.push({ text, about, group: norm(subject), subject,
-          explanation: `${front}: ${text}`, source, factKey: `n|${norm(source)}`, category: c.category, page: c.pageNumber || c.page || null });
+          explanation: lineSource, source: lineSource, factKey: `n|${norm(lineSource)}`, category: c.category, page: c.pageNumber || c.page || null });
       }
     }
     return out;
@@ -100,8 +106,10 @@
     const asked = new Set();
     for (const it of items) {
       const q = altered().soleQuantity(it.text);
-      // ("This is still not 100%, but ..." is a figure of speech, not a value to learn.)
-      if (!q || asked.has(norm(it.text)) || (q.unit === '%' && (q.lo === 100 || q.lo === 0) && q.hi === null)) continue;
+      const afterQty = q ? it.text.slice(q.index + q.text.length) : '';
+      // ("This is still not 100%, but ..." is a figure of speech; "5 days to months" is a cross-unit range.)
+      if (!q || /^\s*(?:to|-|–)\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(afterQty)) continue;
+      if (asked.has(norm(it.text)) || (q.unit === '%' && (q.lo === 100 || q.lo === 0) && q.hi === null)) continue;
       if (VERB_FRAGMENT_RE.test(it.text) || STUDY_ANECDOTE_RE.test(it.text) || (sn() && (sn().hasUnresolvedReference(it.text) || sn().hasExtractionDebris(it.text)))) continue;
       asked.add(norm(it.text));
       const own = new Set(qf().contentStems(it.text.replace(q.text, ' ')));

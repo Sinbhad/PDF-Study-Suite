@@ -108,25 +108,31 @@
   const QUALIFIED_NEXT_RE = /^(?:However|But|Yet|Nevertheless|Still|On\s+the\s+other\s+hand)\b/;
   const CODE_MIN_LINES = 2;
   const CODE_MAX_LINES = 10;
-  // Program statements, not program output or sample data ("32 | 54 | 67.5")
-  const STATEMENT_RE = /[;{}]|\b(?:for|while|if|return)\s*\(|=/;
-  // A figure's cell label printed beside a listing: "32 [0]", "65 [currentSize - 1]", ". currentSize 34.5 [pos]"
+  // Real program statements end in semicolon/braces or use control/declaration syntax, never diagram numbers or "=" alone.
+  const STATEMENT_RE = /[;{}]|\b(?:for|while|if|else|switch|return|public|private|protected|def|module|assign|entity|architecture)\b|\w+\([^)]*\)/;
+  // A figure's cell label or sample numeric output printed beside a listing: "32 [0]", "height = 3030", "32 54 67.5 <= largest".
   const FIGURE_LABEL_RE = /^[.\s]*(?:\w+\s+)?[\d.]+\s*(?:\[[\w\s-]+\]\s*)+$/;
+  const DIAGRAM_OR_OUTPUT_RE = /^\s*(?:Rectangle|height\s*=\s*\d+|width\s*=\s*\d+|\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){2,}|.*<=\s*largest\s+value)/i;
 
   /**
    * The first short listing in a section the extraction marked as code, as a fenced block titled by the
    * sentence that introduces it ("Here is the implementation of that algorithm:"), or null.
    */
-  function codePattern(paragraphs) {
+  function codePattern(paragraphs, secTitle) {
     for (let i = 0; i < paragraphs.length; i++) {
       const p = paragraphs[i];
       if (p.kind !== 'code') continue;
+      const nextP = paragraphs[i + 1];
+      const seeMatch = nextP && nextP.kind === 'prose' && String(nextP.text || '').match(/^\s*\(See\s+Section\s+(\d+(?:\.\d+)+)\./i);
+      if (seeMatch && !String(secTitle || '').includes(seeMatch[1])) continue;
       let rows = (p.lines || []).filter((l) => !/^```/.test(l.trim()) && l.trim())
         .map((l) => l.replace(/\s*[❶-❿➀-➉]\s*$/, '')) // callout numbers pointing into a figure
         .filter((l) => !FIGURE_LABEL_RE.test(l.trim()));
       // A listing printed with line numbers ("27 double largest = ...") loses them
       if (rows.length && rows.every((r) => /^\s*\d{1,3}\s/.test(r))) rows = rows.map((r) => r.replace(/^\s*\d{1,3}\s/, ''));
+      if (rows.length > CODE_MIN_LINES && rows[rows.length - 1].trim() === '{') rows = rows.slice(0, -1);
       if (rows.length < CODE_MIN_LINES || rows.length > CODE_MAX_LINES || !rows.some((r) => STATEMENT_RE.test(r))) continue;
+      if (rows.some((r) => DIAGRAM_OR_OUTPUT_RE.test(r))) continue;
       // A whole program unit (a module, class or entity of a worked example) is a listing, not a pattern
       if (/^\s*(?:module|class|entity|architecture|package|library|program|interface|public\s+class|def\s+main)\b/.test(rows[0])) continue;
       // A figure's labels run into the code ("values = 54 [1] [i]") or a brace lost: not shown as code
@@ -163,6 +169,76 @@
     return { ...it, body: `${String(it.body).trim()}\n${display}` };
   }
 
+  /** Preserve structured property lists (>= 4 short standalone items) and numbered step processes under a heading. */
+  function structuredLists(prose, secTitle, used, splitSentences, st) {
+    const out = [];
+    const stepItems = [];
+    let stepNum = 0;
+    const flushSteps = () => {
+      if (stepNum >= 3 && stepItems.length >= 3) {
+        out.push({ category: 'Procedure', label: secTitle || 'Steps', title: '', body: stepItems.map((x) => x.text).join('\n'), page: stepItems[0].page, terms: [] });
+        stepItems.forEach((x) => used.add(norm(x.raw)));
+      }
+      stepItems.length = 0;
+      stepNum = 0;
+    };
+    for (const p of prose) {
+      if (used.has(norm(p.text))) { flushSteps(); continue; }
+      const raw = String(p.text || '').trim();
+      const numMatch = raw.match(/^(\d+)\.\s+(.+)$/);
+      const subMatch = raw.match(/^([A-D])\.\s+(.+)$/);
+      if (numMatch && Number(numMatch[1]) === stepNum + 1 && !/\?\s*$/.test(raw)) {
+        stepNum = Number(numMatch[1]);
+        stepItems.push({ raw, text: raw.replace(/\*\*/g, ''), page: p.page });
+        continue;
+      }
+      if (stepNum > 0 && subMatch && !/\?\s*$/.test(raw)) {
+        stepItems.push({ raw, text: `  ${raw.replace(/\*\*/g, '')}`, page: p.page });
+        continue;
+      }
+      flushSteps();
+    }
+    flushSteps();
+
+    // Consecutive standalone short declarative sentences (e.g., Figure lists like Codd's 8 Characteristics of Relations)
+    let run = [];
+    const flushRun = () => {
+      if (run.length >= 4) {
+        out.push({ category: 'Key list', label: secTitle || 'Characteristics', title: '', body: run.map((p) => `• ${String(p.text || '').trim().replace(/\*\*/g, '')}`).join('\n'), page: run[0].page, terms: [] });
+        run.forEach((p) => used.add(norm(p.text)));
+      }
+      run = [];
+    };
+    for (const p of prose) {
+      if (used.has(norm(p.text))) { flushRun(); continue; }
+      const sents = splitSentences(String(p.text || '').trim());
+      const words = String(p.text || '').trim().split(/\s+/).filter(Boolean);
+      const cleanOne = sents.length === 1 && words.length >= 4 && words.length <= 13 && /\.$/.test(sents[0]) &&
+        !/[?;]|^\d+\./.test(sents[0]) && (!st || !st.rejectReason(sents[0]) || st.rejectReason(sents[0]) === 'length');
+      if (cleanOne) run.push(p);
+      else flushRun();
+    }
+    flushRun();
+    return out;
+  }
+
+  /** Fix split math parens ("$\forall x \in S(P(x)$)") and unwrap editorial lead-ins when the rest stands on its own. */
+  const EDITORIAL_LEAD_RE =
+    /^(?:However,\s+(?:to\s+reduce\s+[^,]{3,40},\s+)?(?:we\s+specify\s+that\s+)?|Finally,\s+(?:it\s+is\s+(?:an\s+)?(?:accepted\s+)?rule\s+that\s+)?|Another\s+(?:general\s+)?rule\s+of\s+[^,]{3,30}\s+is\s+that\s+|For\s+example,\s+|In\s+other\s+words,\s+|Similarly,\s+|That\s+is,\s+)/i;
+  function clarifyCandidate(rawText, rejectFn) {
+    const fixed = String(rawText || '').replace(/\$([^$]*\([^$)]*)\$\)/g, '$$$1)$$');
+    const r = rejectFn(fixed);
+    if (!r) return fixed;
+    if ((r === 'dangling' || r === 'aside') && EDITORIAL_LEAD_RE.test(fixed)) {
+      let stripped = fixed.replace(EDITORIAL_LEAD_RE, '').trim();
+      if (/^[a-z]/.test(stripped)) stripped = stripped[0].toUpperCase() + stripped.slice(1);
+      if (!/^(?:this|these|that|those|it|they)\b/i.test(stripped) && !/\b(?:this|these|such)\s+[a-z]/i.test(stripped) && !rejectFn(stripped)) {
+        return stripped;
+      }
+    }
+    return '';
+  }
+
   function buildSection(sec, ctx) {
     const tok = dep('tokenizer', './tokenizer.js');
     const dm = dep('definitionMiner', './definition-miner.js');
@@ -190,6 +266,7 @@
       blocks.push(it);
     }
     inlineBoxes(prose, used).forEach((b) => { if (!seenBody(b)) blocks.push(b); });
+    structuredLists(prose, sec.title, used, tok.splitSentences, st).forEach((b) => { if (!seenBody(b)) blocks.push(b); });
 
     const sentences = [];
     prose.forEach((p) => {
@@ -250,7 +327,7 @@
 
     // A section teaching a code pattern ("7.3.1 Filling", "5.3 Multiple Alternatives") keeps its representative listing.
     if (!formulas.some((f) => f.kind === 'code') && (formulas.length + blocks.length + definitions.length <= 2 || sec.paragraphs.some((p) => p.kind === 'code'))) {
-      const code = codePattern(sec.paragraphs);
+      const code = codePattern(sec.paragraphs, sec.title);
       if (code) formulas.push(code);
     }
 
@@ -271,29 +348,34 @@
     }
     const terms = definitions.map((d) => norm(d.term)).concat(blocks.flatMap((b) => b.terms.map(norm)));
     const headingWords = st.headingWords(sec.title);
-    const candidates = sentences
-      // A sentence the author qualifies straight away ("... need not be concerned ... However, when you copy
-      // ...") would mislead on its own
-      .filter((s) => !used.has(norm(s.text)) && !st.rejectReason(s.text) && !QUALIFIED_NEXT_RE.test(s.followedBy || ''))
-      .map((s) => ({ ...s, score: st.score(s.text, { indexInParagraph: s.indexInParagraph, terms, headingWords }) }));
+    const candidates = [];
+    for (const s of sentences) {
+      if (used.has(norm(s.text)) || QUALIFIED_NEXT_RE.test(s.followedBy || '')) continue;
+      const cleanText = clarifyCandidate(s.text, st.rejectReason);
+      if (!cleanText) continue;
+      candidates.push({ ...s, text: cleanText, score: st.score(cleanText, { indexInParagraph: s.indexInParagraph, terms, headingWords }) });
+    }
     const words = prose.reduce((n, p) => n + p.text.split(/\s+/).length, 0);
     const items = blocks.length + definitions.length + formulas.length;
     return { title: sec.title, page: sec.page, endPage: sec.endPage, definitions, blocks, formulas, tables, candidates, words, items };
   }
 
-  /** Pick each section's share of the statement budget: best-scored, near-duplicates skipped, shown in reading order. */
+  /** Pick each section's share of the statement budget: best-scored, cross-section dupes skipped, shown in reading order. */
   function pickStatements(built) {
     const st = dep('summaryStatements', './summary-statements.js');
     const total = st.budget(built.reduce((n, s) => n + s.words, 0));
     // A heading the extraction already covers with boxes needs fewer lifted sentences.
     const cap = (s) => (STATEMENT_CAPS.find(([n]) => s.items >= n) || [0, Infinity])[1];
     const shares = st.allocate(built.map((s) => ({ words: s.words, available: Math.min(cap(s), s.candidates.length) })), total);
+    const seenAll = [];
     built.forEach((sec, i) => {
       const chosen = [];
       for (const c of [...sec.candidates].sort((a, b) => b.score - a.score)) {
         if (chosen.length >= shares[i]) break;
         const key = norm(c.text);
         if (chosen.some((x) => norm(x.text).includes(key.slice(0, 50)) || key.includes(norm(x.text).slice(0, 50)))) continue;
+        if (key.length >= 30 && seenAll.some((prev) => prev.includes(key.slice(0, 50)) || key.includes(prev.slice(0, 50)))) continue;
+        seenAll.push(key);
         chosen.push(c);
       }
       sec.statements = chosen.sort((a, b) => sec.candidates.indexOf(a) - sec.candidates.indexOf(b)).map((c) => ({ text: c.text, page: c.page }));
@@ -311,7 +393,10 @@
       ];
       shown.forEach((x) => {
         // Adjacent bold runs are one emphasised phrase: "**binary** **search**" -> "binary search".
-        const joined = String(x.text || '').replace(/\*\*(\s+)\*\*/g, '$1');
+        const joined = String(x.text || '')
+          .replace(/([A-Za-z])-\*\*\s+\*\*(?=[a-z])/g, '$1')
+          .replace(/\*\*-\*\*/g, '-')
+          .replace(/\*\*(\s+)\*\*/g, '$1');
         for (const m of joined.matchAll(/\*\*([^*$]{3,48})\*\*/g)) {
           const term = m[1].trim().replace(/[.,;:]+$/, '');
           if (kt && kt.realTerm(term, text) && !/^[A-Z\d\s.]+$/.test(term)) out.push({ term: titleCase(term), page: x.page, ref: x.ref });

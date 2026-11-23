@@ -10,7 +10,7 @@ cross-check that a script was not dropped from both the map and index.html toget
 import os
 import shutil
 
-EXPECTED_SCRIPT_COUNT = 245  # <script src> tags in index.html (modules and vendor scripts)
+EXPECTED_SCRIPT_COUNT = 248  # <script src> tags in index.html (modules and vendor scripts)
 
 EXPECTED_NAMESPACES: dict[str, str] = {
     # PDF extraction, 2D formula reconstruction & textbook/slide structure (23)
@@ -53,6 +53,7 @@ EXPECTED_NAMESPACES: dict[str, str] = {
     "src/pdf/book-hierarchy.js": "PDFStudy.bookHierarchy",
     # Handwriting: ink-only page detection, recognised text -> page lines, on-device recognition pipeline, canvas pages (12)
     "src/pdf/ink-geometry.js": "PDFStudy.inkGeometry",
+    "src/hw/stroke-detect.js": "PDFStudy.hwStrokeDetect",
     "src/pdf/ink-detect.js": "PDFStudy.inkDetect",
     "src/pdf/ink-summary.js": "PDFStudy.inkSummary",
     "src/pdf/ocr-noise.js": "PDFStudy.ocrNoise",
@@ -138,6 +139,7 @@ EXPECTED_NAMESPACES: dict[str, str] = {
     "src/nlp/typed-check.js": "PDFStudy.typedCheck",
     "src/nlp/typed-shape.js": "PDFStudy.typedShape",
     "src/nlp/typed-questions.js": "PDFStudy.typedQuestions",
+    "src/nlp/worked-latches.js": "PDFStudy.workedLatches",
     "src/nlp/typed-values.js": "PDFStudy.typedValues",
     "src/nlp/typed-tables.js": "PDFStudy.typedTables",
     "src/nlp/typed-round.js": "PDFStudy.typedRound",
@@ -230,6 +232,7 @@ EXPECTED_NAMESPACES: dict[str, str] = {
     "src/ui/sidebar-tree.js": "PDFStudy.sidebarTree",
     "src/ui/reader-controls.js": "PDFStudy.readerControls",
     "src/ui/hw-crops.js": "PDFStudy.hwCrops",
+    "src/ui/crop-card.js": "PDFStudy.cropCard",
     "src/ui/hw-review.js": "PDFStudy.hwReview",
     "src/ui/hw-check-text.js": "PDFStudy.hwCheckText",
     "src/ui/hw-check-model.js": "PDFStudy.hwCheckModel",
@@ -337,12 +340,22 @@ STYLESHEET_PATHS: tuple[str, ...] = (
     "/styles/handwriting.css",
 )
 
-# Self-hosted math font (STIX Two, SIL OFL 1.1), committed with its licence
+# Self-hosted typography (STIX Two, Inter, JetBrains Mono; SIL OFL 1.1), committed with licences
 FONT_ASSETS: tuple[str, ...] = (
     "/vendor/fonts/stix-two/STIXTwoMath-Regular.woff2",
+    "/vendor/fonts/stix-two/STIXTwoText-Regular.woff2",
     "/vendor/fonts/stix-two/STIXTwoText-Italic.woff2",
+    "/vendor/fonts/stix-two/STIXTwoText-SemiBold.woff2",
     "/vendor/fonts/stix-two/STIXTwoText-Bold.woff2",
     "/vendor/fonts/stix-two/OFL.txt",
+    "/vendor/fonts/inter/InterVariable.woff2",
+    "/vendor/fonts/inter/InterVariable-Italic.woff2",
+    "/vendor/fonts/inter/OFL.txt",
+    "/vendor/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2",
+    "/vendor/fonts/jetbrains-mono/JetBrainsMono-Italic.woff2",
+    "/vendor/fonts/jetbrains-mono/JetBrainsMono-SemiBold.woff2",
+    "/vendor/fonts/jetbrains-mono/JetBrainsMono-Bold.woff2",
+    "/vendor/fonts/jetbrains-mono/OFL.txt",
 )
 
 # Loaded by the recognition Web Worker (importScripts), never by index.html
@@ -356,6 +369,7 @@ WORKER_ASSETS: tuple[str, ...] = (
     "/src/hw/islands.js",
     "/src/hw/slant-split.js",
     "/src/hw/columns.js",
+    "/src/hw/stroke-detect.js",
     "/src/hw/print-detect.js",
     "/src/hw/page-prep.js",
     "/src/hw/upright.js",

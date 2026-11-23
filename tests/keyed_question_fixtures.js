@@ -134,7 +134,7 @@ let gatesOk = true;
 for (const variant of [0, 1]) {
   for (const q of wq.build(gateCards, { seed: 1, variant })) {
     const [, x, y, want] = q.question.match(/X = (\d)`? and `?Y = (\d)`?, which gate outputs (\d)/).map(Number);
-    const hits = q.options.filter((o) => truth[o.replace(/\s+gate$/i, '')](x, y) === want);
+    const hits = q.options.filter((o) => truth[o.replace(/^the\s+|\s+gate$/gi, '')](x, y) === want);
     if (hits.length !== 1 || hits[0] !== q.answer) {
       gatesOk = false;
       console.log(`   gates: ${q.question} => ${q.answer} (${q.options.join(', ')})`);
@@ -245,6 +245,18 @@ check('altered-statements: upper-bound and onset-in-time durations are not scale
   altered.alter('Enzyme level changes in 6 hours', { text: '' }) === null);
 const shedAltered = altered.alter('Fish shed spores for 6 weeks after recovery', { text: '' });
 check('altered-statements: non-bound duration still alters to a scaled value', shedAltered && shedAltered.to === '18 weeks', JSON.stringify(shedAltered));
+
+const gateOut = wq.build(gateCards, { seed: 1, variant: 0 });
+check('worked-gates: emits noun-phrase gate options ("The AND gate", etc.)',
+  gateOut.length >= 1 && gateOut.every((q) => q.options.every((o) => /^The [A-Z]+ gate$/.test(o))));
+
+const sgMod = src('structured-gate.js');
+const blockRes = sgMod.gate([
+  { type: 'multiple_choice', badge: 'Multiple Choice', question: 'Example 3-1 trace A[low..high]?', options: ['A', 'B', 'C', 'D'], answer: 'A' },
+  { type: 'reveal', question: 'Entire block header — line\nWhat happens?', answer: 'Full block content' },
+], { text: 'Entire block header' });
+check('structured-gate: filters example-talk bracket slices',
+  !blockRes.some((q) => /A\[low\.\.high\]/.test(q.question)));
 
 console.log(`keyed_question_fixtures: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

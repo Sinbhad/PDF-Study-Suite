@@ -174,6 +174,78 @@
           list(right), [lostI, lostJ, v].map(list),
           `temp = values[${i}] = ${v[i]}; values[${i}] = values[${j}] = ${v[j]}; values[${j}] = temp = ${v[i]}: ${list(right)}. Rule: ${where(rule)}.`)];
       }
+      case 'bounds': {
+        const sizes = [6, 8, 10, 12];
+        const len = sizes[(hash(`bounds|${seed}`) + variant) % sizes.length];
+        const askIndex = (seed + variant) % 2 === 0;
+        if (askIndex) {
+          return [question({
+            kind: 'array-bounds', key: `idx|${len}`, label: 'Array Bounds', card, seed,
+            stem: `Given \`int[] data = new int[${len}];\`, which statement holds for valid accesses and \`data[${len}]\`?`,
+            answer: `Valid indices 0–${len - 1}; \`data[${len}]\` throws at run time`,
+            wrong: [
+              `Valid indices 1–${len}; \`data[0]\` throws at run time`,
+              `Valid indices 0–${len}; \`data[${len}]\` defaults to zero`,
+              `Valid indices 0–${len - 1}; \`data[${len}]\` fails compilation`,
+            ],
+            explanation: `Java arrays of length ${len} use indices 0 through ${len - 1}; out-of-bounds access throws a runtime exception (no compile error) (p. ${rule.page}).`,
+          })];
+        }
+        return [question({
+          kind: 'array-length', key: `len|${len}`, label: 'Array Syntax', card, seed,
+          stem: `How does Java read the capacity of an array variable \`values\`?`,
+          answer: '`values.length` (a field without parentheses)',
+          wrong: ['`values.length()` (a zero-argument method call)', '`values.size()` (a collection method call)', '`values.length - 1` (the element count minus one)'],
+          explanation: `Java array variables expose a public field length without parentheses; valid indices run 0 to values.length - 1 (p. ${rule.page}).`,
+        })];
+      }
+      case 'copy-alias': {
+        const a = [4, 7, 9];
+        const idx = 1;
+        const nextVal = 15 + ((hash(`alias|${seed}`) + variant) % 5);
+        const isAlias = variant % 2 === 0;
+        const snippet = isAlias
+          ? `int[] a = {4, 7, 9}; int[] b = a; b[${idx}] = ${nextVal};`
+          : `int[] a = {4, 7, 9}; int[] b = Arrays.copyOf(a, a.length); b[${idx}] = ${nextVal};`;
+        const ans = isAlias ? nextVal : a[idx];
+        return [question({
+          kind: 'array-copy', key: `${isAlias ? 'alias' : 'copy'}|${nextVal}`, label: 'Arrays', card, seed,
+          stem: `What is \`a[${idx}]\` after executing \`${snippet}\`?`,
+          answer: String(ans),
+          wrong: [String(isAlias ? a[idx] : nextVal), String(a[0]), '0'],
+          explanation: `${isAlias
+            ? `b = a aliases the same array object, so writing b[${idx}] = ${nextVal} changes a[${idx}] to ${nextVal}`
+            : `Arrays.copyOf allocates an independent array, so writing b[${idx}] = ${nextVal} leaves a[${idx}] at ${a[idx]}`} (p. ${rule.page}).`,
+        })];
+      }
+      case 'enhanced-for': {
+        const start = [3, 5, 7];
+        const doubled = start.map((x) => x * 2);
+        const zeroed = [0, 0, 0];
+        const shifted = [5, 7, 7];
+        const snippet = 'int[] nums = {3, 5, 7}; for (int x : nums) { x = x * 2; }';
+        return [question({
+          kind: 'array-enhanced', key: 'mod', label: 'Enhanced For', card, seed,
+          stem: `What does \`nums\` contain after \`${snippet}\`?`,
+          answer: list(start),
+          wrong: [doubled, zeroed, shifted].map(list),
+          explanation: `In Java, an enhanced for loop assigns a copy of each element to loop variable x; modifying x does not change nums, which stays ${list(start)} (p. ${rule.page}).`,
+        })];
+      }
+      case 'object-nulls': {
+        const n = 5 + ((seed + variant) % 4);
+        return [question({
+          kind: 'array-nulls', key: `objs|${n}`, label: 'Object Arrays', card, seed,
+          stem: `What does \`BankAccount[] accounts = new BankAccount[${n}];\` hold right after allocation?`,
+          answer: `${n} null references requiring separate construction`,
+          wrong: [
+            `${n} constructed BankAccount instances with zero balance`,
+            `${n - 1} valid BankAccount references plus one null guard`,
+            `A single shared BankAccount instance linked to every index`,
+          ],
+          explanation: `Allocating an object array creates ${n} null references; each slot must still be constructed with new BankAccount() before calling methods (p. ${rule.page}).`,
+        })];
+      }
       default: return [];
     }
   }

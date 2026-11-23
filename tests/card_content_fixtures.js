@@ -135,6 +135,87 @@
       !cards.some((c) => /Ascending Limb|Give with food/.test(c.front)), show(cards));
     check('"X vs Y" slide -> contrast card', by('Thiazides vs loop diuretics — how do they differ?') &&
       by('Thiazides vs loop diuretics — how do they differ?').sourceKind === 'list', show(cards));
+
+    const workupDeck = [
+      { slideNumber: 1, title: 'Airway Overview', bullets: ['Equine airway disease'] },
+      { slideNumber: 2, title: 'Etiology of Bronchitis', bullets: ['Caused by opportunistic airway pathogens'] },
+      { slideNumber: 3, title: 'Clinical pathology', ...outline([[0, 'Clinical signs: acute airway neutrophilia and fever']]) },
+      { slideNumber: 4, title: 'Diagnostic imaging', bullets: ['Thoracic radiographs show thickened bronchial walls', 'Ultrasound helps rule out pleural effusion'] },
+      { slideNumber: 5, title: 'Complications', bullets: ['Chronic cough when untreated', 'Secondary alveolar extension'] },
+      { slideNumber: 6, title: 'Circulation', bullets: ['Very little collateral flow beyond primary arcades', 'Capillary walls remain tight'] },
+      { slideNumber: 7, title: 'Why do we check hooves?', ...outline([[0, 'Weight Distribution'], [1, 'Medial side takes greater load']]) },
+    ];
+    const workupCards = S.flashcardEngine.extractSlideFlashcards(workupDeck);
+    check('workup/course slides inherit parent disease while bare unanchored generic titles omit cards',
+      workupCards.some((c) => c.front === 'Bronchitis (Clinical pathology) — Clinical signs') &&
+      workupCards.some((c) => /Bronchitis \(Diagnostic imaging\)/.test(c.front)) &&
+      workupCards.some((c) => /"Bronchitis \(Complications\)"/.test(c.front)) &&
+      !workupCards.some((c) => /"Circulation"|Weight Distribution/.test(c.front)),
+      show(workupCards));
+
+    const chainAndSingleDeck = [
+      { slideNumber: 1, title: 'Antiparasitics', bullets: ['Core mechanisms'] },
+      {
+        slideNumber: 8, title: 'Drug Delta',
+        bullets: ['Pharmacodynamics', 'Altered ion flux, leading to….', 'Disrupted metabolism, leading to…', 'Dead worms.'],
+        nestedBullets: [
+          { text: 'Pharmacodynamics', level: 0 },
+          { text: 'Altered ion flux, leading to….', level: 0 },
+          { text: 'Disrupted metabolism, leading to…', level: 1 },
+          { text: 'Dead worms.', level: 2 },
+        ],
+      },
+      {
+        slideNumber: 9, title: 'Drug Delta — Pharmacokinetics',
+        bullets: ['Adverse Effects', 'All derivatives: immune reaction to dying parasites', 'Derivative B: mild hepatic elevation'],
+        nestedBullets: [
+          { text: 'Adverse Effects', level: 0 },
+          { text: 'All derivatives: immune reaction to dying parasites', level: 1 },
+          { text: 'Derivative B: mild hepatic elevation', level: 1 },
+        ],
+      },
+      {
+        slideNumber: 10, title: 'Complications',
+        bullets: ['Secondary sepsis', 'Endotoxemia', 'LAMINITIS', 'Pericarditis'],
+      },
+    ];
+    const csCards = S.flashcardEngine.extractSlideFlashcards(chainAndSingleDeck);
+    check('slides: level-2 ellipsis chain stays intact, nested adverse-effects anchor overrides pharmacokinetics, and single-word list items survive',
+      csCards.some((c) => c.front === 'Drug Delta — Pharmacodynamics' && /dead worms\./i.test(c.back)) &&
+      csCards.some((c) => c.front === 'Drug Delta (Adverse Effects) — All derivatives') &&
+      csCards.some((c) => /Complications/.test(c.front) && /Endotoxemia/.test(c.back) && /LAMINITIS/.test(c.back) && /Pericarditis/.test(c.back)),
+      show(csCards));
+
+    const unfoldableNestedDeck = [
+      {
+        slideNumber: 1,
+        title: 'Equine Herpesvirus',
+        bullets: [
+          'Clinical signs',
+          'Acute neurologic form',
+          'Sudden ataxia, circling, head pressing, and generalized seizure episodes across young horses in high-density barns',
+          'Marked hyperthermia with diffuse hindlimb weakness, urinary incontinence, and rapid clinical progression across herds',
+          'Chronic latent form',
+          'Slowly progressive cranial nerve deficits and peripheral neuropathy persisting for many months in older vaccinated animals',
+          'Absence of fever despite persistent weight loss, recumbency, and severe symmetric muscle atrophy over the hindquarters',
+        ],
+        nestedBullets: [
+          { level: 0, text: 'Clinical signs' },
+          { level: 1, text: 'Acute neurologic form' },
+          { level: 2, text: 'Sudden ataxia, circling, head pressing, and generalized seizure episodes across young horses in high-density barns' },
+          { level: 2, text: 'Marked hyperthermia with diffuse hindlimb weakness, urinary incontinence, and rapid clinical progression across herds' },
+          { level: 1, text: 'Chronic latent form' },
+          { level: 2, text: 'Slowly progressive cranial nerve deficits and peripheral neuropathy persisting for many months in older vaccinated animals' },
+          { level: 2, text: 'Absence of fever despite persistent weight loss, recumbency, and severe symmetric muscle atrophy over the hindquarters' },
+        ],
+      },
+    ];
+    const unCards = S.flashcardEngine.extractSlideFlashcards(unfoldableNestedDeck);
+    check('slides: unfolded nested child groups keep their own cards when parent exceeds folded character limit',
+      unCards.some((c) => /Clinical signs/.test(c.front) && /Acute neurologic form/.test(c.back) && !/Sudden ataxia/.test(c.back)) &&
+      unCards.some((c) => /Acute neurologic form/.test(c.front) && /Sudden ataxia/.test(c.back)) &&
+      unCards.some((c) => /Chronic latent form/.test(c.front) && /Slowly progressive/.test(c.back)),
+      show(unCards));
   }
 
   function checkTablesAndContrasts(S, check) {
@@ -203,6 +284,17 @@
     check('key statement: a self-contained sentence about the section subject -> completion card',
       facts.some((c) => c.sourceKind === 'key-concept' && c.front === 'The compareTo method compares …' && c.back === 'strings in lexicographic order'), show(facts));
     check('key statement: no card from a sentence that leans on another', !facts.some((c) => /^This makes/.test(c.front)), show(facts));
+    const dbBold = S.boldTerms.extractBoldTermCards(
+      'The technical name for a non-key attribute determined by another non-key attribute is **transitive dependency**. ' +
+      'A candidate key chosen as the identifier is a **primary key**. ' +
+      'Hemorrhage and edema are a **space-occupying lesion**.',
+      { tokenizer: S.tokenizer, isValidTerm: () => true, isNoise: () => false }
+    );
+    check('bold-terms: "is <term>" and quantified "is a <term>" score >= 2 while plural clinical instance predicates reject',
+      dbBold.some((c) => /transitive dependency/i.test(c.term) && c.score >= 3) &&
+      dbBold.some((c) => /primary key/i.test(c.term) && c.score >= 3) &&
+      !dbBold.some((c) => /space-occupying lesion/i.test(c.term) && c.score >= 2),
+      JSON.stringify(dbBold));
   }
 
   function runCardContentChecks() {

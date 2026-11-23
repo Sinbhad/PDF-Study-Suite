@@ -14,11 +14,16 @@
   const GLYPH_ONLY_RE = new RegExp(`^[${GLYPHS}\\s]+$`);
   const GLYPH_FMT_RE = new RegExp(`^((?:\\*\\*|\\\${1,2})?)\\s*[${GLYPHS}]\\s*`);
   const TERMINAL_RE = /[.!?:;]["”')\]]?$/;
+  // Lowercase 'o ' hollow-circle PowerPoint sub-bullets ("o rumen is a reservoir ...").
+  const SUB_O_LINE_RE = /^\s*o\s+(?=[A-Za-z0-9(])/;
+  const INLINE_SUB_RE = /\s+(?:o|▪|◦)\s+(?=[A-Z0-9])/;
+  const INLINE_SYM_SUB_RE = /\s+(?:▪|◦)\s+(?=[A-Za-z0-9(])/;
+  const INLINE_O_SUB_RE = /\s+o\s+(?=[a-zA-Z0-9(])/;
 
   const isBulletLine = (line) => Boolean((line && line.hasBullet) || SLIDE_BULLET_RE.test((line && line.text) || '') || GLUED_GLYPH_RE.test((line && line.text) || ''));
   // A glyph set flush against its text ("•2% Lidocaine") is a bullet too.
   const GLUED_GLYPH_RE = new RegExp(`^\\s*[${GLYPHS}]\\s*(?=\\S)`);
-  const cleanBulletText = (str) => String(str || '').replace(SLIDE_BULLET_RE, '').replace(GLUED_GLYPH_RE, '').trim();
+  const cleanBulletText = (str) => String(str || '').replace(SLIDE_BULLET_RE, '').replace(GLUED_GLYPH_RE, '').replace(/^\s*o\s+(?=[A-Za-z0-9(])/, '').trim();
 
   /** Removes a leading bullet marker from formatted text ("**✦ Text**", "$$✦R = ...$$", "- Text"). */
   function stripMarkerFmt(fmt) {
@@ -171,24 +176,31 @@
     const w = pageWidth || 800;
     const merged = [];
     for (const line of bodyLines) {
-      const hasBul = isBulletLine(line);
+      const prev = merged[merged.length - 1];
+      const isSubO = SUB_O_LINE_RE.test(line.text || '') && Boolean(prev && (prev.hasBullet || prev.isSubO));
+      const hasBul = isBulletLine(line) || isSubO;
       const step = String(line.text || '').match(/^\s*(\d{1,2})[.)]\s+\S/);
       const norm = {
         ...line,
         ...(step ? { step: Number(step[1]) } : {}),
         hasBullet: hasBul,
+        isSubO,
         cleanText: cleanBulletText(line.cleanText || line.text),
         formattedText: hasBul ? stripMarkerFmt(line.formattedText || line.text) : line.formattedText || line.text,
       };
-      const prev = merged[merged.length - 1];
       if (!prev) {
         merged.push(norm);
         continue;
       }
       const vGap = line.topY - prev.bottomY;
       const endX = prev.lastX1 !== undefined ? prev.lastX1 : prev.x1;
+      // Full-width lead bullet ending mid-phrase ("->") may wrap into column 1 above side-by-side panels
+      const leadCrossWrap = prev.column === 0 && line.column === 1 && prev.x1 > w * 0.55 &&
+        !hasBul && Math.abs(line.x0 - (prev.textX0 || prev.x0)) <= 8 &&
+        (/[→–—-]$/.test(prev.cleanText) || /\b(?:and|or|to|with|of|into)$/i.test(prev.cleanText));
       // Never join a row of one side-by-side column onto the other column's row
-      const sameColumn = line.column === prev.column || line.column === undefined || prev.column === undefined;
+      const sameSub = (line.subColumn || 0) === (prev.subColumn || 0);
+      const sameColumn = sameSub && (line.column === prev.column || line.column === undefined || prev.column === undefined) || leadCrossWrap;
       const sameFont = sameColumn && Math.abs(line.fontSize - prev.fontSize) <= 1.2;
       const aligned = Math.abs(line.textX0 - prev.textX0) <= 10 || Math.abs(line.x0 - prev.x0) <= 10;
       // A short "Pros:" / "Cons:" label is a heading of its own, and nothing joins onto a row ending in ":"
@@ -215,7 +227,9 @@
       const lineTxtX0 = line.textX0 !== undefined ? line.textX0 : line.x0;
       // An unbulleted capitalized heading stepping back out to a bullet's marker left edge is a new parent, not a wrap.
       const outdented = prev.hasBullet && prev.textX0 > prev.x0 + 4 && lineTxtX0 < prev.textX0 - 6 && /^[A-Z]/.test(norm.cleanText) && !midPhrase;
-      const plain = !hasBul && !outdented && !line.isCode && !prev.isCode && sameFont && sameKind && vGap >= -4 && !isLabel && !restarts && !nextTerm && !shortHead && !codes && !roomy;
+      // Horizontally disjoint short labels at different X lanes never wrap into one block ("fibrosis" + "pulposus").
+      const disjointCallouts = !aligned && (endX - prev.x0) < w * 0.45 && (line.x1 < prev.x0 - 16 || line.x0 > endX + 16);
+      const plain = !hasBul && !outdented && !disjointCallouts && !line.isCode && !prev.isCode && sameFont && sameKind && vGap >= -4 && !isLabel && !restarts && !nextTerm && !shortHead && !codes && !roomy;
       const centre = (l) => (l.x0 + l.x1) / 2;
       const centeredWrap = Math.abs(centre(line) - centre(prev)) <= CENTRE_WRAP_TOL && vGap <= prev.fontSize * 0.55 &&
         (/^[a-z(]/.test(norm.cleanText) || midPhrase || prev.step != null);
@@ -228,7 +242,7 @@
       const loose = plain && vGap <= prev.fontSize * 1.35 && !TERMINAL_RE.test(prev.cleanText) &&
         ((endX > w * 0.62 && /^[a-z(]/.test(norm.cleanText) && line.x0 >= (prev.textX0 || prev.x0) - 10) || parenSub);
       // A numbered label of a diagram wraps centred under itself ("7. Virus moves" / "down peripheral").
-      const labelWrap = plain && prev.step != null && vGap <= prev.fontSize * 0.72 && Math.abs(centre(line) - centre(prev)) <= CENTRE_WRAP_TOL;
+      const labelWrap = plain && prev.step != null && vGap <= prev.fontSize * 0.95 && Math.abs(centre(line) - centre(prev)) <= CENTRE_WRAP_TOL;
       if (tight || loose || labelWrap) {
         prev.cleanText = `${prev.cleanText} ${norm.cleanText}`.trim();
         prev.formattedText = `${prev.formattedText} ${norm.formattedText}`.trim();
@@ -276,7 +290,27 @@
     return nodes.map((n, i) => (slots.has(i) ? sorted[next++] : n));
   }
 
-  const indentOf = (b) => (b.hasBullet && b.textX0 > b.x0 + 4 ? b.textX0 : b.x0);
+  // Canonicalize text indent per bullet column so slight glyph-to-text jitter never splits equal-x0 siblings.
+  function indentMap(blocks) {
+    const map = new Map();
+    const groups = [];
+    for (const b of blocks) {
+      if (!b.hasBullet || !(b.textX0 > b.x0 + 4)) continue;
+      const g = groups.find((x) => Math.abs(x.x0 - b.x0) <= 4);
+      if (g) g.txs.push(b.textX0);
+      else groups.push({ x0: b.x0, txs: [b.textX0] });
+    }
+    for (const b of blocks) {
+      if (b.hasBullet && b.textX0 > b.x0 + 4) {
+        const g = groups.find((x) => Math.abs(x.x0 - b.x0) <= 4);
+        map.set(b, g ? Math.max(...g.txs) : b.textX0);
+      } else {
+        map.set(b, b.x0);
+      }
+    }
+    return map;
+  }
+  const indentOf = (b, map) => (map && map.has(b) ? map.get(b) : (b.hasBullet && b.textX0 > b.x0 + 4 ? b.textX0 : b.x0));
   const sideFsRef = (blocks) => {
     const bul = blocks.filter((b) => b.hasBullet && b.fontSize);
     const pool = (bul.length >= 2 ? bul : blocks).map((b) => b.fontSize).filter(Boolean).sort((a, b) => a - b);
@@ -285,12 +319,88 @@
   const isSideNote = (b, refFs) => Boolean(b && (b.kind === 'caption' || b.kind === 'label' || b.kind === 'url' ||
     (!b.hasBullet && refFs && b.fontSize && b.fontSize < refFs * 0.78 && (b.wordCount || 0) <= 5)));
 
+  /** Splits any inline sub-bullet markers ("o Item" / "▪ Item" / "◦ Item") merged on one block. */
+  function expandInlineSubBullets(blocks) {
+    const out = [];
+    for (const b of blocks) {
+      const txt = String(b.cleanText || '');
+      const fmt = String(b.formattedText || txt);
+      const oHits = (txt.match(/(?:^|\s)o\s+(?=[a-zA-Z0-9(])/g) || []).length;
+      const hasInline = INLINE_SUB_RE.test(txt) || INLINE_SYM_SUB_RE.test(txt) || (oHits >= 2 && INLINE_O_SUB_RE.test(txt));
+      if (!hasInline) { out.push(b); continue; }
+      const splitRe = (oHits >= 2)
+        ? /(?:\s+)(?:o|▪|◦)\s+(?=[a-zA-Z0-9(])/
+        : /\s+(?:o|▪|◦)\s+(?=[A-Z0-9])|\s+(?:▪|◦)\s+(?=[A-Za-z0-9(])/;
+      const cleanParts = txt.replace(/^\s*o\s+(?=[a-zA-Z0-9(])/, '').split(splitRe).map((p) => p.trim()).filter(Boolean);
+      const fmtParts = fmt.replace(/^\s*o\s+(?=[a-zA-Z0-9(])/, '').split(splitRe).map((p) => p.trim()).filter(Boolean);
+      if (cleanParts.length < 2) { out.push(b); continue; }
+      const startsWithMarker = SUB_O_LINE_RE.test(txt) || /^[▪◦]\s/.test(txt);
+      cleanParts.forEach((part, idx) => {
+        const isFirstHead = idx === 0 && !startsWithMarker;
+        out.push({
+          ...b,
+          cleanText: part,
+          formattedText: fmtParts[idx] !== undefined ? fmtParts[idx] : part,
+          x0: isFirstHead ? b.x0 : (startsWithMarker ? b.x0 : b.x0 + 24),
+          hasBullet: isFirstHead ? b.hasBullet : true,
+          subSplit: !isFirstHead,
+        });
+      });
+    }
+    return out;
+  }
+
+  /** Computes distinct horizontally separated column ids for side-by-side layout isolation. */
+  function sideBySideColumns(blocks) {
+    const cols = [...new Set(blocks.map((b) => b.column).filter((c) => Number.isFinite(c)))];
+    const side = new Set(cols.filter((c) => c >= 1000));
+    const spanOf = (c) => {
+      const grp = blocks.filter((b) => b.column === c && b.kind !== 'caption' && b.kind !== 'label' && b.kind !== 'url');
+      if (!grp.length) return null;
+      return { x0: Math.min(...grp.map((b) => b.x0)), x1: Math.max(...grp.map((b) => b.x1)), top: Math.min(...grp.map((b) => b.topY)), bot: Math.max(...grp.map((b) => b.bottomY)) };
+    };
+    const spans = new Map();
+    for (const c of cols) {
+      const sp = spanOf(c);
+      if (sp) spans.set(c, sp);
+    }
+    for (let i = 0; i < cols.length; i++) {
+      for (let j = i + 1; j < cols.length; j++) {
+        const a = spans.get(cols[i]);
+        const b = spans.get(cols[j]);
+        if (!a || !b) continue;
+        const xOverlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const yOverlap = Math.min(a.bot, b.bot) - Math.max(a.top, b.top);
+        if (xOverlap <= 12 && (yOverlap > 0 || (cols[i] >= 1 && cols[j] >= 1))) {
+          side.add(cols[i]);
+          side.add(cols[j]);
+        }
+      }
+    }
+    return side;
+  }
+
+  /** True when a short unbulleted bold line is horizontally centered above wider body blocks in its side column. */
+  function isCenteredPanelHeading(b, idx, colBlocks, side) {
+    if (!side || !b || b.hasBullet || !b.isBold || !b.cleanText) return false;
+    if ((b.wordCount || b.cleanText.split(/\s+/).length) > 6) return false;
+    const minLeft = Math.min(...colBlocks.map((o) => o.x0));
+    if (b.x0 <= minLeft + 24) return false;
+    const widerBelow = colBlocks.slice(idx + 1).filter((o) => !o.hasBullet && (o.x1 - o.x0) > (b.x1 - b.x0) * 1.8 && o.x0 < b.x0 - 24);
+    if (!widerBelow.length) return false;
+    const hMid = (b.x0 + b.x1) / 2;
+    return widerBelow.some((o) => Math.abs(hMid - (o.x0 + o.x1) / 2) <= 25);
+  }
+
   /** Indent tiers of one set of rows: distinct content indent values more than 14pt apart. */
-  function tiersOf(blocks) {
+  function tiersOf(blocks, indMap, side) {
     const tiers = [];
     const refFs = sideFsRef(blocks);
     const content = blocks.filter((b) => !isSideNote(b, refFs));
-    for (const x of [...new Set((content.length ? content : blocks).map((b) => Math.round(indentOf(b))))].sort((a, b) => a - b)) {
+    const pool = content.length ? content : blocks;
+    const minLeft = Math.min(...pool.map((b) => b.x0));
+    const xs = pool.map((b, i) => Math.round(isCenteredPanelHeading(b, i, pool, side) ? minLeft : indentOf(b, indMap)));
+    for (const x of [...new Set(xs)].sort((a, b) => a - b)) {
       if (!tiers.length || x - tiers[tiers.length - 1] > 14) tiers.push(x);
     }
     return tiers;
@@ -321,8 +431,39 @@
    * Indent tiers -> nestedBullets[{ level, text, formattedText, ... }]. Side-by-side columns (slide-columns.js)
    * get their own tiers, so each column's heading is level 0 and its items nest under it.
    */
-  function toNested(blocks) {
-    const sideBySide = new Set(blocks.map((b) => b.column).filter((c) => c >= 1000));
+  /** Moves side-positioned captions/notes out from between contiguous sibling bullets in the same column. */
+  function deferSideNotes(blocks) {
+    const byCol = new Map();
+    for (const b of blocks) {
+      if (!b.hasBullet || b.kind) continue;
+      const k = b.column !== undefined ? b.column : 'main';
+      if (!byCol.has(k)) byCol.set(k, []);
+      byCol.get(k).push(b);
+    }
+    const refFs = sideFsRef(blocks);
+    const keep = [];
+    const deferred = [];
+    for (const b of blocks) {
+      const k = b.column !== undefined ? b.column : 'main';
+      const cols = byCol.get(k) || [];
+      if (cols.length < 2 || b.hasBullet) { keep.push(b); continue; }
+      const minBX0 = Math.min(...cols.map((o) => o.x0));
+      const maxBX1 = Math.max(...cols.map((o) => o.x1));
+      const mainTop = Math.min(...cols.map((o) => o.topY));
+      const mainBot = Math.max(...cols.map((o) => o.bottomY));
+      const sideCap = (b.kind === 'caption' || isSideNote(b, refFs) || b.x1 < minBX0 - 20 || b.x0 > maxBX1 + 20) &&
+        (b.x0 > maxBX1 + 20 || b.x1 < minBX0 - 20) &&
+        b.bottomY >= mainTop - 4 && b.topY <= mainBot + 4;
+      if (sideCap) deferred.push(b);
+      else keep.push(b);
+    }
+    return keep.concat(deferred);
+  }
+
+  function toNested(rawBlocks) {
+    const blocks = deferSideNotes(expandInlineSubBullets(rawBlocks));
+    const indMap = indentMap(blocks);
+    const sideBySide = sideBySideColumns(blocks);
     const tierMap = new Map();
     const refMap = new Map();
     const keyOf = (b) => (sideBySide.has(b.column) ? b.column : 'main');
@@ -334,7 +475,7 @@
     };
     const tiersFor = (b) => {
       const key = keyOf(b);
-      if (!tierMap.has(key)) tierMap.set(key, tiersOf(colBlocks(key)));
+      if (!tierMap.has(key)) tierMap.set(key, tiersOf(colBlocks(key), indMap, key !== 'main'));
       return tierMap.get(key);
     };
     const centred = new Map();
@@ -347,26 +488,52 @@
     const nodes = blocks
       .map((b, i) => {
         const key = keyOf(b);
-        if (!colState.has(key)) colState.set(key, { prevLevel: -1, minIndent: Infinity });
+        if (!colState.has(key)) colState.set(key, { prevLevel: -1, minIndent: Infinity, baseTier: 0, panelHead: false });
         const st = colState.get(key);
         let level = 0;
         const refFs = refFor(b);
         const byCentre = centredLevel(b);
         if (!isSideNote(b, refFs)) {
+          const grp = colBlocks(key);
+          const contentGrp = grp.filter((o) => !isSideNote(o, refFs));
+          const cIdx = contentGrp.indexOf(b);
+          const isHead = cIdx >= 0 && isCenteredPanelHeading(b, cIdx, contentGrp, key !== 'main');
           const tiers = tiersFor(b);
-          const ind = indentOf(b);
-          level = tiers.findIndex((t) => Math.abs(ind - t) <= 14);
-          if (level === -1) level = tiers.length - 1;
+          const colMinLeft = contentGrp.length ? Math.min(...contentGrp.map((o) => o.x0)) : b.x0;
+          const ind = isHead ? colMinLeft : indentOf(b, indMap);
+          const rawTier = tiers.findIndex((t) => Math.abs(ind - t) <= 14);
+          level = rawTier === -1 ? tiers.length - 1 : rawTier;
           if (byCentre !== null) level = byCentre;
-          else {
-            // A deeper line far below the line above it (a picture between them) is not that line's child.
-            const prev = blocks.slice(0, i).reverse().find((o) => o.column === b.column && !isSideNote(o, refFs));
-            if (prev && b.topY - prev.bottomY > FAR_GAP * (prev.fontSize || 12) && ind > indentOf(prev) + 14) level = 0;
-            // No orphan child before any parent tier in this column, and no skipping >1 indent level downward.
-            if (st.minIndent === Infinity || ind <= st.minIndent + 14) level = 0;
-            else if (st.prevLevel >= 0 && level > st.prevLevel + 1) level = st.prevLevel + 1;
+          else if (isHead) {
+            level = 0;
+            st.panelHead = true;
+            st.minIndent = colMinLeft;
+            st.baseTier = level;
+          } else {
+            // A deeper line far below the line above it (a picture between them) starts a new group baseline.
+            const prev = blocks.slice(0, i).reverse().find((o) => keyOf(o) === key && !isSideNote(o, refFs));
+            if (prev && b.topY - prev.bottomY > FAR_GAP * (prev.fontSize || 12) && ind > indentOf(prev, indMap) + 14) {
+              st.minIndent = ind;
+              st.baseTier = rawTier === -1 ? 0 : rawTier;
+            }
+            if (ind < st.minIndent - 14) {
+              st.minIndent = ind;
+              st.baseTier = rawTier === -1 ? 0 : rawTier;
+            }
+            level = Math.max(0, (rawTier === -1 ? tiers.length - 1 : rawTier) - st.baseTier);
+            if (prev && !b.hasBullet && !prev.hasBullet && b.subColumn !== prev.subColumn && Math.abs(b.topY - prev.topY) <= 4) {
+              level = Math.max(0, st.prevLevel);
+            }
+            if (st.panelHead && ind <= colMinLeft + 14 && b.x1 - b.x0 > 120) {
+              // Body text directly under a centered panel heading belongs to that panel at level 1.
+              level = Math.max(level, 1);
+            } else {
+              // No orphan child before any parent tier in this column, and no skipping >1 indent level downward.
+              if (st.minIndent === Infinity || ind <= st.minIndent + 14) level = 0;
+              else if (st.prevLevel >= 0 && level > st.prevLevel + 1) level = st.prevLevel + 1;
+            }
           }
-          st.minIndent = Math.min(st.minIndent, ind);
+          if (!isHead) st.minIndent = Math.min(st.minIndent, ind);
           st.prevLevel = Math.max(0, Math.min(level, 2));
         }
         return {
@@ -381,7 +548,7 @@
           // the line carried a bullet glyph (stripped from its text): an item of a list, never its label
           ...(b.hasBullet ? { bullet: true } : {}),
           // side-by-side list this item belongs to: 0 = left, 1 = right (absent on single-column slides)
-          ...(sideBySide.has(b.column) ? { column: [...sideBySide].sort().indexOf(b.column) } : {}),
+          ...(sideBySide.has(b.column) ? { column: [...sideBySide].sort((a, b) => a - b).indexOf(b.column) } : {}),
           // the page column the layout reader put the line in (Summary keeps each column's lines together)
           ...(!sideBySide.has(b.column) && Number.isFinite(b.column) ? { layoutColumn: b.column } : {}),
         };

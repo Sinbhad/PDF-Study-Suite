@@ -234,5 +234,35 @@ P.main.appState.activeMode = 'slide_deck';
 check('deck: slides keep their numbers', sv.pageText('Pumps (p. 61)') === 'Pumps (p. 61)');
 P.main = keepMain;
 
+// 12. Picture-crop flashcards: geometry helpers, crop card validation & markup, Node-safe view
+const cc = ui('crop-card.js');
+const fv = ui('flashcard-view.js');
+const clamped = cc.clampRect({ x: -0.2, y: 0.9, w: 0.005, h: 0.4 });
+check('crop clampRect bounds and min size', clamped.x === 0 && clamped.w === cc.MIN_SIZE && clamped.h === 0.4 && Math.abs(clamped.y - 0.6) < 1e-9, JSON.stringify(clamped));
+const dragged = cc.rectFromPoints({ x: 0.6, y: 0.5 }, { x: 0.2, y: 0.1 });
+check('crop rectFromPoints normalizes drag direction', Math.abs(dragged.x - 0.2) < 1e-9 && Math.abs(dragged.y - 0.1) < 1e-9 && Math.abs(dragged.w - 0.4) < 1e-9 && Math.abs(dragged.h - 0.4) < 1e-9, JSON.stringify(dragged));
+const nudged = cc.nudgeRect({ x: 0.2, y: 0.2, w: 0.3, h: 0.3 }, 'ArrowRight', false, 0.05);
+const resized = cc.nudgeRect({ x: 0.2, y: 0.2, w: 0.3, h: 0.3 }, 'ArrowDown', true, 0.05);
+check('crop keyboard nudge & Shift resize', Math.abs(nudged.x - 0.25) < 1e-9 && Math.abs(nudged.w - 0.3) < 1e-9 && Math.abs(resized.h - 0.35) < 1e-9 && Math.abs(resized.y - 0.2) < 1e-9, '');
+const px = cc.pixelRect({ x: 0.25, y: 0.5, w: 0.5, h: 0.25 }, 800, 1000);
+check('crop pixelRect scales to page pixels', px.x === 200 && px.y === 500 && px.w === 400 && px.h === 250, JSON.stringify(px));
+
+const cropOnlyCard = { id: 'u-crop-1', front: 'Identify the cycle', back: '', crop: { pageNumber: 4, x: 0.1, y: 0.2, w: 0.6, h: 0.4 }, user: true };
+check('crop card validates with empty back, rejects invalid crop', ff.isValid(cropOnlyCard) && !ff.isValid({ ...cropOnlyCard, front: ' ' }) && !ff.isValid({ front: 'Prompt', back: '', crop: { pageNumber: 4, x: 0.1, y: 0.2, w: 0, h: 0.4 } }), '');
+const cropFaces = ff.faces(cropOnlyCard);
+check('crop card renders fc-crop-canvas without caption', /fc-crop-canvas/.test(cropFaces) && /data-crop-page="4"/.test(cropFaces) && /aspect-ratio:/.test(cropFaces) && !/fc-crop-caption/.test(cropFaces), cropFaces);
+const cropCaptionFaces = ff.faces({ ...cropOnlyCard, back: 'Krebs cycle' });
+check('crop card renders optional caption alongside canvas', /fc-crop-canvas/.test(cropCaptionFaces) && /fc-crop-caption[\s\S]*Krebs cycle/.test(cropCaptionFaces), cropCaptionFaces);
+check('crop card links jump to crop page', /data-jump-page="4"/.test(ff.cardLinks(cropOnlyCard)), ff.cardLinks(cropOnlyCard));
+
+let viewCrash = false;
+try {
+  const stubEl = { innerHTML: '', isConnected: false, contains: () => false, querySelector: () => null, querySelectorAll: () => [] };
+  if (fv && fv.renderFlashcardsView) fv.renderFlashcardsView(stubEl, [cropOnlyCard], 'Notes.pdf', 'Biology');
+} catch (_e) {
+  viewCrash = true;
+}
+check('flashcardView handles crop card safely in Node without DOM', !viewCrash, '');
+
 console.log(`ui_render_fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

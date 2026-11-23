@@ -121,11 +121,50 @@
       '$\\text{Area}\\triangle PAO$', '$\\int x\\sin xdx$']).length === 0);
   }
 
+  function checkSegmentAndExpRegressions(S, check) {
+    const gatePin = S.lineBuilder.buildLines([
+      { text: 'Q', x0: 290, x1: 297, topY: 192, bottomY: 200, baselineY: 200, fontSize: 8 },
+      { text: '0 X X', x0: 308, x1: 335, topY: 192, bottomY: 200, baselineY: 200, fontSize: 8 },
+    ], W, H);
+    check('isolated gate pin "Q" splits from truth-table bits "0 X X" at >= 1.05x gap',
+      gatePin.length === 1 && gatePin[0].segments && gatePin[0].segments.map((s) => s.text).join('|') === 'Q|0 X X',
+      JSON.stringify(gatePin[0] && gatePin[0].segments));
+    const callout = S.slideColumns.splitStacked([
+      { text: 'Hold 10 days Period (5 days)', x0: 18, x1: 349, topY: 200, bottomY: 220, fontSize: 20,
+        segments: [{ text: 'Hold 10 days', x0: 18, x1: 221, fontSize: 20 }, { text: 'Period (5 days)', x0: 254, x1: 349, fontSize: 12 }] },
+    ], 792);
+    check('callout segments differing in font size split even at 33pt gap under 20pt row size',
+      callout.length === 2 && callout[0].cleanText === 'Hold 10 days' && callout[1].cleanText === 'Period (5 days)',
+      JSON.stringify(callout.map((l) => l.cleanText)));
+    const hyphSegs = S.lineBuilder.buildLines([
+      { text: 'Non-', x0: 44.4, x1: 69.97, topY: 200, bottomY: 211.5, baselineY: 211.5, fontSize: 11.5 },
+      { text: 'suppu', x0: 69.96, x1: 102.82, topY: 200, bottomY: 211.5, baselineY: 211.5, fontSize: 11.5 },
+      { text: 'rative', x0: 102.84, x1: 132.05, topY: 200, bottomY: 211.5, baselineY: 211.5, fontSize: 11.5 },
+      { text: '‘cuffs’', x0: 134.76, x1: 180, topY: 200, bottomY: 211.5, baselineY: 211.5, fontSize: 11.5 },
+      { text: 'Gliosis cell count', x0: 285, x1: 420, topY: 200, bottomY: 211.5, baselineY: 211.5, fontSize: 11.5 },
+    ], W, H);
+    check('cellSegments joins hyphen-split zero-gap word fragments without injecting spaces',
+      hyphSegs.length === 1 && hyphSegs[0].segments && hyphSegs[0].segments[0].text === 'Non-suppurative ‘cuffs’',
+      JSON.stringify(hyphSegs[0] && hyphSegs[0].segments));
+    const marginSplit = S.lineBuilder.buildLines([
+      { text: 'First prose line inside body column.', x0: 177, x1: 480, topY: 100, bottomY: 110, baselineY: 110, fontSize: 10 },
+      { text: 'Second prose line inside body column.', x0: 177, x1: 480, topY: 114, bottomY: 124, baselineY: 124, fontSize: 10 },
+      { text: 'Third prose line inside body column.', x0: 177, x1: 480, topY: 128, bottomY: 138, baselineY: 138, fontSize: 10 },
+      { text: 'Margin Figure—', x0: 51, x1: 135, topY: 142, bottomY: 150.5, baselineY: 150.5, fontSize: 8.5 },
+      { text: 'continuation of the sentence inside the main column.', x0: 177, x1: 480, topY: 142, bottomY: 152, baselineY: 152, fontSize: 10 },
+    ], W, H);
+    check('left-margin small figure labels sharing baseline split from wider body column prose',
+      marginSplit.length === 5 && marginSplit.some((l) => l.text === 'Margin Figure—' && l.fontSize === 8.5) &&
+      marginSplit.some((l) => l.text === 'continuation of the sentence inside the main column.' && l.fontSize === 10),
+      JSON.stringify(marginSplit.map((l) => [l.text, l.fontSize])));
+  }
+
   function runExtractionChecks() {
     const S = load();
+    if (!S.slideColumns) S.slideColumns = require('../src/pdf/slide-columns.js');
     const results = [];
     const check = (name, ok, detail = '') => results.push({ name: `[extraction] ${name}`, ok: Boolean(ok), detail });
-    for (const fn of [checkGrid, checkMathProse, checkWordEdges, checkLimitBound, checkCleaner, (s, c) => checkCounters(c)]) {
+    for (const fn of [checkGrid, checkMathProse, checkWordEdges, checkLimitBound, checkCleaner, (s, c) => checkCounters(c), checkSegmentAndExpRegressions]) {
       try {
         fn(S, check);
       } catch (err) {

@@ -27,6 +27,56 @@
     let editing = null; // null | 'new' | key of the card being edited
     let pendingUndo = null;
     let announce = '';
+    let cropToken = 0;
+    const cropPageCache = new Map();
+    const RENDER_WIDTH = 1600;
+    const MAX_RENDER_SCALE = 3;
+
+    function getSourcePageCanvas(parsedPdf, pageNumber) {
+      if (cropPageCache.has(pageNumber)) return Promise.resolve(cropPageCache.get(pageNumber));
+      const page = (parsedPdf.pageCache && parsedPdf.pageCache.get(pageNumber))
+        || (parsedPdf.pages || []).find((p) => p && p.pageNumber === pageNumber);
+      const scale = Math.min(MAX_RENDER_SCALE, RENDER_WIDTH / Math.max(1, (page && page.width) || 612));
+      const src = document.createElement('canvas');
+      return PDFStudy.pdfLoader.renderPageToCanvas(parsedPdf.pdfDoc, pageNumber, src, scale).then(() => {
+        if (cropPageCache.size >= 4) {
+          const oldest = cropPageCache.keys().next().value;
+          const oldCanvas = cropPageCache.get(oldest);
+          cropPageCache.delete(oldest);
+          if (oldCanvas) { oldCanvas.width = 0; oldCanvas.height = 0; }
+        }
+        cropPageCache.set(pageNumber, src);
+        return src;
+      });
+    }
+
+    function hydrateCrop(card) {
+      if (typeof document === 'undefined' || !container || typeof container.querySelector !== 'function') return;
+      const canvas = container.querySelector('.fc-crop-canvas');
+      if (!canvas || !card || !card.crop) return;
+      const st = PDFStudy.main && PDFStudy.main.appState;
+      const parsedPdf = st && st.parsedPdf;
+      const crops = PDFStudy.hwCrops;
+      const loader = PDFStudy.pdfLoader;
+      if (!parsedPdf || !parsedPdf.pdfDoc || !crops || !crops.drawCrop || !loader || !loader.renderPageToCanvas) return;
+      const mine = ++cropToken;
+      const c = card.crop;
+      getSourcePageCanvas(parsedPdf, Number(c.pageNumber)).then((src) => {
+        if (mine !== cropToken || !canvas.isConnected || !src || !(src.width > 0) || !(src.height > 0)) return;
+        const cc = PDFStudy.cropCard;
+        const rect = cc && cc.pixelRect
+          ? cc.pixelRect(c, src.width, src.height)
+          : {
+            x: Math.max(0, Math.min(src.width - 1, Math.round((Number(c.x) || 0) * src.width))),
+            y: Math.max(0, Math.min(src.height - 1, Math.round((Number(c.y) || 0) * src.height))),
+            w: Math.max(1, Math.round((Number(c.w) || 0.5) * src.width)),
+            h: Math.max(1, Math.round((Number(c.h) || 0.35) * src.height)),
+          };
+        canvas.style.aspectRatio = `${rect.w} / ${rect.h}`;
+        crops.drawCrop(src, canvas, rect);
+        canvas.setAttribute('data-crop-hydrated', 'true');
+      }).catch(() => {});
+    }
 
     const isDue = (c) => FD.isDue(c, Date.now());
     function getActiveDeck() {
@@ -57,7 +107,10 @@
       currentIndex = (currentIndex + delta + n) % n;
       updateDeckUI();
     }
-    const boxLabel = (card) => `${isFlipped ? `Answer: ${F.plain(card.back)}` : `Question: ${F.plain(card.front)}`}. Press Space to flip.`;
+    const boxLabel = (card) => {
+      const answer = F.plain(card.back) || (card.crop ? `Cropped image from page ${card.crop.pageNumber}` : '');
+      return `${isFlipped ? `Answer: ${answer}` : `Question: ${F.plain(card.front)}`}. Press Space to flip.`;
+    };
     function flip() {
       const box = container.querySelector('#flashcardBox');
       if (!box) return;
@@ -153,7 +206,7 @@
 
     // Replaces any previous handler, so re-rendering never stacks listeners.
     PDFStudy.keys.set('flashcards', (e) => {
-      if (!container.isConnected || editing) return false;
+      if (!container.isConnected || editing || (PDFStudy.cropCard && PDFStudy.cropCard.isOpen())) return false;
       const k = e.key;
       if (k === 'u' || k === 'U') return runUndo();
       if (!deck.cards.length) return false;
@@ -221,6 +274,7 @@
         ${footer()}`;
 
       bind(activeDeck);
+      if (!editing && card && card.crop) hydrateCrop(card);
       const refocus = focusId && container.querySelector(`#${focusId}`);
       if (refocus && !editing) refocus.focus();
       if (announce) {
@@ -237,7 +291,12 @@
       const stem = X.fileStem(docName);
       // The file cites the book's printed pages, as the cards on screen do.
       const pt = PDFStudy.studyViews.pageText;
-      const activeDeck = shownDeck.map((c) => ({ ...c, front: pt(c.front), back: pt(c.back), context: pt(c.context) }));
+      const activeDeck = shownDeck.map((c) => ({
+        ...c,
+        front: pt(c.front),
+        back: pt(c.back || (c.crop ? `Picture area (p. ${c.crop.pageNumber})` : '')),
+        context: pt(c.context),
+      }));
       if (kind === 'anki') store.downloadFile(`${stem}_anki_cards.tsv`, X.ankiTsv(activeDeck, { docName }), 'text/tab-separated-values;charset=utf-8');
       else store.downloadFile(`${stem}_quizlet.csv`, X.quizletCsv(activeDeck, { plain: F.plain }), 'text/csv;charset=utf-8');
       const n = `${activeDeck.length} card${activeDeck.length === 1 ? '' : 's'}`;

@@ -28,16 +28,41 @@
   const WRAP_GAP = 0.45; // x font size: lines of one cell are this close (tighter than rows)
   const CAPTION_RUN_ON = 0.3; // x font size: a line this close under a header-band line continues it
 
+  const CELL_BULLET_RE = /^[•▪▸◦‣⁃∙◆◇➢➣➤❖■□●○]\s*/;
   const plainOf = (l) => String((l && (l.text || l.cleanText)) || '').replace(/\*\*/g, '').trim();
+  const cleanCell = (s) => String(s || '').replace(/\*\*/g, '').replace(CELL_BULLET_RE, '').trim();
   const mid = (l) => (l.topY + l.bottomY) / 2;
   const cx = (l) => (l.x0 + l.x1) / 2;
   const tableText = (header, rows) => [header, ...rows].map((r) => r.join(' | ')).join('\n');
 
+  /** Expands packed logic-signal columns ("S R Q" | "Q'") when flattened signal headers match bit rows 1-to-1. */
+  function expandLogicColumns(h, body) {
+    const splitSym = (s) => s.trim().split(/\s+/).filter(Boolean);
+    const flatH = h.flatMap(splitSym);
+    if (flatH.length <= h.length || !h.some((c) => splitSym(c).length > 1)) return null;
+    if (!flatH.every((tok) => /^[A-Z](?:['\u0304]|\\[A-Za-z]+)?$/.test(tok))) return null;
+    if (body.length < 2) return null;
+    const expanded = [];
+    for (const row of body) {
+      const flatR = row.flatMap(splitSym);
+      if (flatR.length !== flatH.length || !flatR.every((v) => /^[01XxQq?]$/.test(v))) return null;
+      expanded.push(flatR);
+    }
+    return { header: flatH, rows: expanded };
+  }
+
   function build(header, rows, pageNumber, used, maxAvg) {
-    const width = Math.max(header.length, ...rows.map((r) => r.length));
+    let h = header.map(cleanCell);
+    let body = rows.map((r) => r.map(cleanCell));
+    const expanded = expandLogicColumns(h, body);
+    if (expanded) {
+      h = expanded.header;
+      body = expanded.rows;
+    }
+    const width = Math.max(h.length, ...body.map((r) => r.length));
     const pad = (r) => r.concat(Array(Math.max(0, width - r.length)).fill(''));
-    const h = pad(header);
-    const body = rows.map(pad);
+    h = pad(h);
+    body = body.map(pad);
     const cells = body.flat();
     const full = cells.filter(Boolean);
     const filled = full.length / Math.max(1, cells.length);
@@ -97,6 +122,46 @@
     return isHeaderRow ? aligned >= Math.max(1, segsA.length - 1) : aligned === segsA.length;
   }
 
+  /** Strips stray left-margin caption or isolated diagram pin segments completely left of col 0. */
+  function trimLeftOutliers(segs, col0X0, fs) {
+    if (!segs || !segs.length) return [];
+    let i = 0;
+    while (i < segs.length) {
+      const s = segs[i];
+      const farLeft = s.x1 < col0X0 - fs * 2.5;
+      const pinLeft = i === 0 && segs.length > 1 && /^[A-Z]'?$/.test(plainOf(s)) && s.x1 < col0X0 - fs;
+      if (farLeft || pinLeft) i++;
+      else break;
+    }
+    return segs.slice(i);
+  }
+
+  /** Splits side-by-side truth tables that share a super-header band ("OR | NOT") when one side finishes earlier. */
+  function splitSideBySideTables(grid, colBounds, run, linesList, pageNumber, used) {
+    const widths = new Set(run.map((r) => r.prefixCols || grid[0].length));
+    if (widths.size !== 2) return null;
+    const prefix = Math.min(...widths);
+    if (prefix < MIN_COLS || grid[0].length - prefix < MIN_COLS) return null;
+    const first = run[0].line;
+    const firstIdx = linesList ? linesList.indexOf(first) : -1;
+    const above = firstIdx > 0 ? linesList[firstIdx - 1] : null;
+    if (!above || !above.segments || above.segments.length !== 2) return null;
+    const fs = Math.max(above.fontSize || 10, first.fontSize || 10);
+    const vGap = first.topY - above.bottomY;
+    if (vGap < -2 || vGap > fs * ROW_GAP * 2) return null;
+    const [a0, a1] = above.segments;
+    const leftEdge = colBounds[prefix - 1].x1;
+    const rightStart = colBounds[prefix].x0;
+    if (a0.x1 > rightStart + fs || a1.x0 < leftEdge - fs) return null;
+    const leftRows = grid.slice(1).map((r) => r.slice(0, prefix));
+    const rightRows = grid.slice(1).map((r) => r.slice(prefix)).filter((r) => r.some(Boolean));
+    const usedR = new Set(run.filter((_, idx) => idx === 0 || grid[idx].slice(prefix).some(Boolean))
+      .flatMap((r) => [r.line, ...(r.extra || [])]));
+    const tL = build(grid[0].slice(0, prefix), leftRows, pageNumber, used, ROW_CELL_AVG);
+    const tR = build(grid[0].slice(prefix), rightRows, pageNumber, usedR, ROW_CELL_AVG);
+    return tL && tR ? [tL, tR] : null;
+  }
+
   /** Book rows: consecutive lines with 2+ segments whose cell starts align column by column. */
   function fromSegments(lines, pageNumber) {
     const out = [];
@@ -141,8 +206,12 @@
           (grid[0].length === 2 && /^[a-z]/.test(grid[0][0]) && grid[0][0].split(/\s+/).length >= 3);
         if (!brokenHead && !/^[=≈≤≥≠⇒→]/.test(grid[0][0]) && eqRows * 2 <= grid.length) {
           const used = new Set(run.flatMap((r) => [r.line, ...(r.extra || [])]));
-          const t = build(grid[0], grid.slice(1), pageNumber, used, ROW_CELL_AVG);
-          if (t) out.push(t);
+          const splitPair = splitSideBySideTables(grid, colBounds, run, linesList, pageNumber, used);
+          if (splitPair) out.push(...splitPair);
+          else {
+            const t = build(grid[0], grid.slice(1), pageNumber, used, ROW_CELL_AVG);
+            if (t) out.push(t);
+          }
         }
       }
       run = [];
@@ -157,15 +226,28 @@
         const fs = Math.max(prev.line.fontSize || 10, l.fontSize || 10);
         const vGap = l.topY - lastBottom;
         if (vGap <= fs * ROW_GAP) {
+          // 0) Strip margin caption/pin segments sitting wholly left of table col 0
+          const rawSegs = l.segments || [{ text: plainOf(l), x0: l.x0, x1: l.x1, fontSize: l.fontSize }];
+          let segs = trimLeftOutliers(rawSegs, colBounds[0].x0, fs);
+          if (!segs.length) {
+            continue;
+          }
           // 1) Normal matching segment count (or header->row1 transition)
-          let segs = l.segments;
-          if (segs && segs.length >= 2 && segs.length < colBounds.length) {
+          if (segs.length >= 2 && segs.length < colBounds.length) {
             const reSplit = segs.flatMap((s) => splitGluedSeg(s, colBounds.map((b) => b.x0), fs));
             if (reSplit.length === colBounds.length) segs = reSplit;
           }
-          if (segs && matchSegments(colBounds, segs, fs, run.length === 1)) {
+          if (segs.length >= colBounds.length && matchSegments(colBounds, segs, fs, run.length === 1)) {
             updateCols(segs);
             run.push({ line: l, segs: segs.map((s) => s.text.replace(/\*\*/g, '').trim()) });
+            lastBottom = Math.max(lastBottom, l.bottomY);
+            continue;
+          }
+          // 1b) Ragged trailing rows matching a left prefix of side-by-side tables (e.g. OR continuing past NOT)
+          if (colBounds.length >= 4 && segs.length >= MIN_COLS && segs.length < colBounds.length &&
+            matchSegments(colBounds.slice(0, segs.length), segs, fs, false)) {
+            const padded = segs.map((s) => s.text.replace(/\*\*/g, '').trim()).concat(Array(colBounds.length - segs.length).fill(''));
+            run.push({ line: l, segs: padded, prefixCols: segs.length });
             lastBottom = Math.max(lastBottom, l.bottomY);
             continue;
           }
@@ -175,8 +257,8 @@
             continue;
           }
           // 3) Wrapped single-column prose continuation inside the last column (e.g. a Comment column)
-          if ((!l.segments || l.segments.length === 1) && vGap <= fs * 0.9 && l.x0 >= colBounds[lastCol].x0 - fs * 1.2 && l.x1 <= colBounds[lastCol].x1 + fs * 3) {
-            const txt = plainOf(l);
+          if (segs.length === 1 && vGap <= fs * 0.9 && segs[0].x0 >= colBounds[lastCol].x0 - fs * 1.2 && segs[0].x1 <= colBounds[lastCol].x1 + fs * 3) {
+            const txt = String(segs[0].text || '').replace(/\*\*/g, '').trim();
             if (txt) {
               prev.segs[lastCol] = prev.segs[lastCol] ? `${prev.segs[lastCol]} ${txt}` : txt;
               prev.extra = prev.extra || [];
@@ -355,18 +437,8 @@
     return [];
   }
 
-  /**
-   * Book pages: runs standard fromSegments on main flow (including folio-tagged segmented rows), plus
-   * coalesces compact table cells that column-layout split across separate column ids on matching baselines.
-   */
-  function fromPageLines(pageLines, pageNumber) {
-    const elig = (pageLines || []).filter((l) => l && !l.isCode && (!l.kind || (l.kind === 'folio' && l.segments && l.segments.length >= 2)));
-    const main = elig.filter((l) => !l.isMargin);
-    const tables = fromSegments(main, pageNumber);
-    const claimed = new Set(tables.flatMap((t) => [...t.lines]));
-    // Only consider compact unused cells (<= 32 chars) across nearby split columns (gap <= 36pt)
-    const unused = elig.filter((l) => !claimed.has(l) && plainOf(l).length <= 32);
-    const byY = unused.slice().sort((a, b) => a.bottomY - b.bottomY || a.x0 - b.x0);
+  function coalesceBands(pool, pageNumber) {
+    const byY = pool.slice().sort((a, b) => a.bottomY - b.bottomY || a.x0 - b.x0);
     const bands = [];
     for (const l of byY) {
       const b = bands[bands.length - 1];
@@ -375,7 +447,8 @@
       else bands.push([l]);
     }
     const virtual = [];
-    for (const b of bands) {
+    for (let bi = 0; bi < bands.length; bi++) {
+      const b = bands[bi];
       if (b.length < 2 && !(b[0] && b[0].segments)) continue;
       const xs = b.slice().sort((p, q) => p.x0 - q.x0);
       // Skip unrelated margin notes far away (> 36pt from nearest non-margin sibling in band)
@@ -389,8 +462,18 @@
       if (kept.length < 2) continue;
       const distinctCols = new Set(kept.map((l) => l.column)).size >= 2;
       if (!distinctCols) continue;
-      const closeCells = kept.every((l, i) => i === 0 || (l.x0 >= kept[i - 1].x1 - 2 && l.x0 - kept[i - 1].x1 <= 36));
+      const nextBand = bands[bi + 1];
+      const codePair = kept.every((l) => !l.isMargin) &&
+        (kept.some((l) => l.isCode) || (nextBand && nextBand.some((l) => l.isCode)));
+      const maxGap = codePair ? 100 : 36;
+      const closeCells = kept.every((l, i) => i === 0 || (l.x0 >= kept[i - 1].x1 - 2 && l.x0 - kept[i - 1].x1 <= maxGap));
       if (!closeCells) continue;
+      // Avoid merging unrelated non-table folio lines unless paired directly with non-folio or segmented sibling
+      if (kept.some((l) => l.kind === 'folio') && kept.every((l) => l.kind === 'folio') && kept.every((l) => !l.segments)) {
+        const prevBand = bands[bi - 1];
+        const continuesTable = prevBand && prevBand.some((l) => !l.kind && Math.abs(l.x0 - kept[0].x0) <= 12);
+        if (!continuesTable) continue;
+      }
       const segs = kept.flatMap((l) => l.segments || [{ text: plainOf(l), x0: l.x0, x1: l.x1, fontSize: l.fontSize }]);
       if (segs.length < 2) continue;
       const f = kept[0];
@@ -404,20 +487,73 @@
         __sources: kept,
       });
     }
-    for (const t of fromSegments(virtual, pageNumber)) {
-      // Never mistake 2-col prose fragment wraps or isolated code punctuation for a split-column table
-      if (t.header.some((h) => /[,;{}]$|^[a-z]/.test(h) && t.header.length === 2)) continue;
-      const real = new Set();
-      for (const l of t.lines) {
-        for (const orig of l.__sources || [l]) real.add(orig);
+    return virtual;
+  }
+
+  /**
+   * Book pages: runs standard fromSegments on main flow (including folio-tagged segmented rows), plus
+   * coalesces compact table cells that column-layout split across separate column ids on matching baselines.
+   */
+  function fromPageLines(pageLines, pageNumber) {
+    const raw = (pageLines || []).filter(Boolean);
+    const tables = [];
+    const claimed = new Set();
+    const recordVirtual = (virtualList, allLines) => {
+      // Pass all non-margin main-flow lines too so super-headers ("OR | NOT") sit right above virtual[0]
+      const byTop = new Map(virtualList.map((v) => [v.__sources ? v.__sources[0] : v, v]));
+      const ctx = allLines.map((l) => byTop.get(l) || l);
+      const seen = new Set(virtualList);
+      const isSuperHead = (l) => l.segments && l.segments.length === 2 && !l.isMargin && !l.kind &&
+        virtualList.some((v) => v.topY - l.bottomY >= -2 && v.topY - l.bottomY <= (v.fontSize || 10) * ROW_GAP * 2 &&
+          l.x0 >= v.x0 - 20 && l.x1 <= v.x1 + 20);
+      const ordered = ctx.filter((l) => seen.has(l) || isSuperHead(l));
+      const newlyClaimed = [];
+      for (const t of fromSegments(ordered, pageNumber)) {
+        // Never mistake 2-col prose fragment wraps or isolated code punctuation for a split-column table
+        if (t.header.some((h) => /[,;{}]$|^[a-z]/.test(h) && t.header.length === 2)) continue;
+        const real = new Set();
+        for (const l of t.lines) {
+          for (const orig of l.__sources || [l]) real.add(orig);
+        }
+        if ([...real].some((l) => claimed.has(l))) continue;
+        if (t.lines.size >= MIN_ROWS && [...real].some((l) => !claimed.has(l))) {
+          t.lines = real;
+          newlyClaimed.push(...real);
+          tables.push(t);
+        }
       }
-      if ([...real].some((l) => claimed.has(l))) continue;
-      if (t.lines.size >= MIN_ROWS && [...real].some((l) => !claimed.has(l))) {
-        t.lines = real;
-        real.forEach((l) => claimed.add(l));
+      newlyClaimed.forEach((l) => claimed.add(l));
+    };
+
+    // Pass 0: claim complete multi-row standalone main-flow tables (>= 3 body rows) before cross-column coalescing
+    const mainInit = raw.filter((l) => !l.isMargin && !l.isCode &&
+      (!l.kind || (l.kind === 'folio' && l.segments && l.segments.length >= 2)));
+    for (const t of fromSegments(mainInit, pageNumber)) {
+      if (t.rows.length >= 3) {
+        t.lines.forEach((l) => claimed.add(l));
         tables.push(t);
       }
     }
+
+    // Pass 1: coalesce cross-column compact bands (including margin input cols & Verilog/VHDL code tables)
+    const compactPool = raw.filter((l) => !claimed.has(l) &&
+      (!l.kind || l.kind === 'code' || (l.kind === 'folio' && plainOf(l).length <= 16)) && plainOf(l).length <= 32);
+    const multiColVirtual = coalesceBands(compactPool, pageNumber)
+      .filter((v) => v.__sources && new Set(v.__sources.map((s) => s.column)).size >= 2);
+    if (multiColVirtual.length >= MIN_ROWS) recordVirtual(multiColVirtual, raw);
+
+    // Pass 2: standard main-flow tables
+    const main = raw.filter((l) => !claimed.has(l) && !l.isMargin && !l.isCode &&
+      (!l.kind || (l.kind === 'folio' && l.segments && l.segments.length >= 2)));
+    for (const t of fromSegments(main, pageNumber)) {
+      t.lines.forEach((l) => claimed.add(l));
+      tables.push(t);
+    }
+
+    // Pass 3: remaining unused single-line segmented / cross-column compact rows
+    const unused = raw.filter((l) => !claimed.has(l) && !l.isCode &&
+      (!l.kind || (l.kind === 'folio' && l.segments && l.segments.length >= 2)) && plainOf(l).length <= 32);
+    recordVirtual(coalesceBands(unused, pageNumber), unused);
     return tables;
   }
 

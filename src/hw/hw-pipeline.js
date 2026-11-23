@@ -21,7 +21,8 @@
    * remembered between sessions (ui/ocr-cache.js) are kept under it, so change it whenever a page could read
    * differently, and every remembered page is read afresh.
    */
-  const READER_VERSION = 'ppocr-v5.2026-11-18';
+  const READER_VERSION = 'ppocr-v5.2026-11-23';
+  const MIXED_MASK_MAX_SHARE = 0.55;
   let sharedClient = null;
   let idleTimer = null;
   let lastRun = Promise.resolve();
@@ -82,6 +83,87 @@
   const getPage = (parsed, n) => (parsed.pageCache && parsed.pageCache.get(n)) || (parsed.pages || []).find((p) => p && p.pageNumber === n);
 
   const hasText = (result) => result.lines.some((l) => l.regions.some((r) => r.text));
+
+  /** Fallback box union area when ink-geometry.js is not loaded. */
+  function fallbackUnionArea(boxes, pageW, pageH) {
+    let area = 0;
+    for (const b of boxes) {
+      if (!b) continue;
+      const x0 = Math.max(0, b.x);
+      const y0 = Math.max(0, b.y);
+      const x1 = Math.min(pageW, b.x + Math.max(0, b.w));
+      const y1 = Math.min(pageH, b.y + Math.max(0, b.h));
+      if (x1 > x0 && y1 > y0) area += (x1 - x0) * (y1 - y0);
+    }
+    return Math.min(pageW * pageH, area);
+  }
+
+  /**
+   * On mixed pages where readBoxes cover < 55% of the page area, mask out pixels outside the
+   * expanded readBoxes so typed bullets are never redundantly segmented or OCR'd.
+   */
+  function maskMixedBitmap(pageObj, width, height, scale, gray, rgba) {
+    const ink = pageObj && pageObj.ink;
+    const boxes = ink && ink.reason === 'mixed' && Array.isArray(ink.readBoxes) ? ink.readBoxes : null;
+    if (!boxes || !boxes.length || !(width > 0) || !(height > 0)) return { gray, rgba, masked: false };
+    const pageW = pageObj.width > 0 ? pageObj.width : (scale > 0 ? width / scale : width);
+    const pageH = pageObj.height > 0 ? pageObj.height : (scale > 0 ? height / scale : height);
+    const pageArea = pageW * pageH;
+    if (!(pageArea > 0)) return { gray, rgba, masked: false };
+
+    const geo = optional('inkGeometry', '../pdf/ink-geometry.js');
+    const covered = geo && geo.unionArea ? geo.unionArea(boxes, { width: pageW, height: pageH }) : fallbackUnionArea(boxes, pageW, pageH);
+    if (!(covered > 0) || covered / pageArea >= MIXED_MASK_MAX_SHARE) return { gray, rgba, masked: false };
+
+    const pad = Math.max(6, Math.min(12, Math.round(0.015 * Math.min(pageW, pageH))));
+    const sx = width / pageW;
+    const sy = height / pageH;
+    const keep = new Uint8Array(width * height);
+    for (const b of boxes) {
+      if (!b) continue;
+      const eb = geo && geo.expandBox
+        ? geo.expandBox(b, pad, { width: pageW, height: pageH })
+        : {
+          x: Math.max(0, b.x - pad),
+          y: Math.max(0, b.y - pad),
+          w: Math.min(pageW, b.x + b.w + pad) - Math.max(0, b.x - pad),
+          h: Math.min(pageH, b.y + b.h + pad) - Math.max(0, b.y - pad),
+        };
+      const x0 = Math.max(0, Math.floor(eb.x * sx));
+      const y0 = Math.max(0, Math.floor(eb.y * sy));
+      const x1 = Math.min(width, Math.ceil((eb.x + eb.w) * sx));
+      const y1 = Math.min(height, Math.ceil((eb.y + eb.h) * sy));
+      for (let y = y0; y < y1; y++) keep.fill(1, y * width + x0, y * width + x1);
+    }
+
+    const flatten = optional('hwFlatten', './page-flatten.js');
+    const isDark = !!(gray && flatten && flatten.isDarkPage && flatten.isDarkPage(gray));
+    const fillVal = isDark ? 0 : 255;
+
+    let outGray = gray;
+    if (gray) {
+      outGray = new Uint8Array(gray.length).fill(fillVal);
+      for (let i = 0; i < keep.length; i++) if (keep[i]) outGray[i] = gray[i];
+    }
+    let outRgba = rgba;
+    if (rgba) {
+      outRgba = new Uint8ClampedArray(rgba.length);
+      for (let i = 0, j = 0; i < keep.length; i++, j += 4) {
+        if (keep[i]) {
+          outRgba[j] = rgba[j];
+          outRgba[j + 1] = rgba[j + 1];
+          outRgba[j + 2] = rgba[j + 2];
+          outRgba[j + 3] = rgba[j + 3];
+        } else {
+          outRgba[j] = fillVal;
+          outRgba[j + 1] = fillVal;
+          outRgba[j + 2] = fillVal;
+          outRgba[j + 3] = 255;
+        }
+      }
+    }
+    return { gray: outGray, rgba: outRgba, masked: true };
+  }
 
   /**
    * Read the pages of [startPage, endPage] that need it. A page that was being read when the reading was cut
@@ -171,11 +253,14 @@
       const t1 = Date.now();
       try {
         if (out.cancelled) return null;
-        const survey = planner.survey(shot.rgba, shot.width, shot.height);
         const raster = mod('hwRaster', './raster.js');
         const drawn = !!(pageObj.ink && !pageObj.ink.imageOps);
         // drawn ink on a white page keeps its pen colours' contrast; a photo or scan is grayed by brightness
-        const gray = (drawn ? raster.inkGray : raster.toGray)(shot.rgba, shot.width, shot.height);
+        const rawGray = (drawn ? raster.inkGray : raster.toGray)(shot.rgba, shot.width, shot.height);
+        const masked = maskMixedBitmap(pageObj, shot.width, shot.height, shot.scale, rawGray, shot.rgba);
+        const gray = masked.gray;
+        const surveyShot = masked.masked ? Object.assign({}, shot, { rgba: masked.rgba }) : shot;
+        const survey = planner.survey(surveyShot.rgba, surveyShot.width, surveyShot.height);
         // a photo or scan can lie crooked: its angle is measured once and both readers straighten by it;
         // a drawn page is exported level
         const skew = optional('hwSkewAngle', './skew-angle.js');
@@ -184,7 +269,7 @@
           const info = await Promise.race([client.initCanvas(), aborted]);
           note(info);
           if (!info || !info.available) return null;
-          const r = await canvas.readPage(shot, survey, { pageNumber: n, client, angle, onProgress: onPage, isCancelled: () => out.cancelled });
+          const r = await canvas.readPage(surveyShot, survey, { pageNumber: n, client, angle, onProgress: onPage, isCancelled: () => out.cancelled });
           return r.lines.length ? r : null;
         };
         if (survey.dense) {
@@ -217,7 +302,8 @@
           else {
             const img = await render(parsedPdf.pdfDoc, n);
             if (out.cancelled) break;
-            result = await client.recognisePage({ pageNumber: n, ...img }, onPage);
+            const masked = maskMixedBitmap(pageObj, img.width, img.height, img.scale, img.gray, null);
+            result = await client.recognisePage({ pageNumber: n, ...img, gray: masked.gray }, onPage);
           }
           if (result) count(result);
         } catch (err) {
@@ -244,6 +330,6 @@
     return out;
   }
 
-  PDFStudy.hwPipeline = { ensureRecognised, renderPageGray, getClient, dispose, READER_VERSION };
+  PDFStudy.hwPipeline = { ensureRecognised, renderPageGray, getClient, dispose, maskMixedBitmap, READER_VERSION, MIXED_MASK_MAX_SHARE };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.hwPipeline;
 })(typeof self !== 'undefined' ? self : typeof globalThis !== 'undefined' ? globalThis : this);

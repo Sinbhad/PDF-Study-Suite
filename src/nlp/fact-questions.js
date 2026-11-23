@@ -79,8 +79,13 @@
     const sameKind = (o) => (ctx.peers ? ctx.peers.peers(fact.subjectKey, o.subjectKey)
       : subjects().sameType(subjectOf(fact), subjectOf(o), fact.sourceKind, o.sourceKind));
     const sibs = qf().siblings(fact, ctx.facts).filter((o) => (fact.kind !== 'point' || sameKind(o)) && (!sameTopic || o.topic === fact.topic));
-    if (!ctx.seed) return sibs;
-    return [...shuffle(sibs.slice(0, NEAR_WINDOW), fact.id, ctx.seed), ...sibs.slice(NEAR_WINDOW)];
+    const rank = (list) => {
+      if (!ctx.priorCounts) return list;
+      const tier = (o) => ((ctx.priorCounts.get(o.subjectKey) || 0) >= 2 ? 1 : 0);
+      return [...list].sort((a, b) => tier(a) - tier(b));
+    };
+    if (!ctx.seed) return rank(sibs);
+    return rank([...shuffle(sibs.slice(0, NEAR_WINDOW), fact.id, ctx.seed), ...sibs.slice(NEAR_WINDOW)]);
   }
 
   /** Is `other`'s statement a wrong answer about `fact`'s subject? Without a claims index only the subject differs. */
@@ -120,6 +125,20 @@
   const isSpecific = (o, ctx) => dep('factStatements', './fact-statements.js').isSpecificClaim(o.statement,
     ctx.claims && ctx.claims.isDistinctive ? (word) => ctx.claims.isDistinctive(o.subjectKey, word) : null);
 
+  /** Orders candidates so options not recently refused or repeated in the current set come first. */
+  function preferUnseen(list, keyOf, ctx) {
+    const { avoidOptions, offeredCounts } = ctx || {};
+    if (!avoidOptions && !offeredCounts) return list;
+    return [...list].sort((a, b) => {
+      const ka = shownKey(keyOf(a));
+      const kb = shownKey(keyOf(b));
+      const av = avoidOptions && avoidOptions.has(ka) ? 1 : 0;
+      const bv = avoidOptions && avoidOptions.has(kb) ? 1 : 0;
+      if (av !== bv) return av - bv;
+      return ((offeredCounts && offeredCounts.get(ka)) || 0) - ((offeredCounts && offeredCounts.get(kb)) || 0);
+    });
+  }
+
   /** subject -> statement */
   function describe(fact, ctx) {
     if (fact.selfNaming || fact.siblingOnly) return null;
@@ -132,10 +151,29 @@
     const sameShape = (o) => isPredicate(o.statement) === isPredicate(fact.statement) && (!isPredicate(o.statement) || agrees(fact, o.statement));
     // An identity line (what the subject is, from its own title slide) only faces identity lines: beside clinical
     // signs or etiology it is the one option that describes a thing (borrowed-statements.sameStanding).
-    const sibs = nearSiblings(fact, ctx).filter((o) => falseFor(fact, o, ctx) && !namesItsOwner(fact, o, ctx) && !kindOf(fact, o, ctx) &&
-      specific(o) && sameShape(o) && borrowed().sameStanding(fact, o, ctx) && borrowed().fairBeside(fact, o, ctx) && (fact.kind !== 'qa' || sameFrame(fact.term, o.term)));
-    const others = sibs.map((o) => o.statement).filter((s) => !qf().contentStems(s).some((w) => termWords.has(w)));
-    const set = os().statementSet(fact.statement, others);
+    const rawSibs = preferUnseen(nearSiblings(fact, ctx).filter((o) => falseFor(fact, o, ctx) && !namesItsOwner(fact, o, ctx) && !kindOf(fact, o, ctx) &&
+      specific(o) && sameShape(o) && borrowed().sameStanding(fact, o, ctx) && borrowed().fairBeside(fact, o, ctx) && (fact.kind !== 'qa' || sameFrame(fact.term, o.term)) &&
+      !qf().contentStems(o.statement).some((w) => termWords.has(w))), (o) => o.statement, ctx);
+    const bySubject = (list) => {
+      const minLen = Math.floor(fact.statement.length * 0.5);
+      const maxLen = fact.statement.length * 2;
+      const unique = [];
+      const seen = new Set();
+      for (const o of list) {
+        if (o.statement.length < minLen || o.statement.length > maxLen || seen.has(o.subjectKey)) continue;
+        seen.add(o.subjectKey);
+        unique.push(o);
+      }
+      return unique;
+    };
+    const withinBudget = (limit) => (o) => !(ctx.avoidOptions && ctx.avoidOptions.has(shownKey(o.statement))) &&
+      (!ctx.offeredCounts || (ctx.offeredCounts.get(shownKey(o.statement)) || 0) < limit);
+    const pick = (list) => (list.length >= 3 ? os().statementSet(fact.statement, list.map((o) => o.statement)) : null);
+    const freshSibs = rawSibs.filter(withinBudget(1));
+    const okSibs = rawSibs.filter(withinBudget(2));
+    const set = pick(bySubject(freshSibs)) || pick(freshSibs)
+      || pick(bySubject(okSibs)) || pick(okSibs)
+      || pick(bySubject(rawSibs)) || os().statementSet(fact.statement, rawSibs.map((o) => o.statement));
     if (!set) return null;
     const wording = WORDING[fact.kind];
     // A subject with many points may be asked about more than once in a set; each time in other words.
@@ -154,7 +192,7 @@
     const strict = fact.kind === 'point';
     const candidates = nearSiblings(fact, ctx).filter((o) => (!ctx.claims ||
       ctx.claims.isFalseOf(o.subjectKey, subjectOf(o), fact.statement, strict)) && !kindOf(fact, o, ctx) && !borrowed().inherited(fact, o, ctx));
-    const terms = [...new Map(candidates.map((o) => [o.subjectKey, subjectOf(o)])).values()];
+    const terms = preferUnseen([...new Map(candidates.map((o) => [o.subjectKey, subjectOf(o)])).values()], (t) => t, ctx);
     const set = os().termSet(subjectOf(fact), terms, { stem: fact.statement, position: 'list', forms: ctx.forms });
     if (!set) return null;
     const wording = WORDING[fact.kind];
@@ -172,6 +210,8 @@
    */
   function trueFalse(fact, ctx, isTrue) {
     if (fact.selfNaming || fact.siblingOnly || fact.kind === 'qa') return null;
+    const statements = dep('factStatements', './fact-statements.js');
+    const claimable = (stmt) => isPredicate(stmt) || !statements.isClaimStatement || statements.isClaimStatement(stmt);
     const wording = WORDING[fact.kind];
     // A defined term that the set has already asked about is not named in a True/False as well: the
     // earlier question showed which statement defines it. A subject with many points may recur.
@@ -179,6 +219,7 @@
     if (taken(subjectOf(fact))) return null;
     const subjectWords = new Set(qf().contentStems(subjectOf(fact)));
     if (isTrue) {
+      if (!claimable(fact.statement)) return null;
       const question = isPredicate(fact.statement)
         ? `True or False:\n"${completePredicate(subjectOf(fact), fact.statement)}"`
         : `True or False: ${wording.claim(claimSubject(fact, fact, ctx))}.\n"${fact.statement}"`;
@@ -189,7 +230,7 @@
       };
     }
     // An honest False first: the fact's own statement with one committed detail changed (a number, a direction).
-    const altered = alteredFalse(fact, ctx, wording);
+    const altered = ctx.swapOnly ? null : alteredFalse(fact, ctx, wording);
     if (altered) return altered;
     // The borrowed statement must not name this subject, and must be false of it by the claims index, in every
     // clause ("Not metabolized, not distributed" is half true of a drug the scope calls unmetabolized). It comes
@@ -211,7 +252,7 @@
       const m = openerMatch(o.statement);
       return Boolean(m) && !qf().contentStems(m[1]).some((w) => subjectWords.has(w));
     };
-    const donor = nearSiblings(fact, ctx).find((o) => !taken(subjectOf(o)) && !shown.has(shownKey(o.statement)) && specific(o) && isFalse(o) &&
+    const donor = nearSiblings(fact, ctx).find((o) => !taken(subjectOf(o)) && !shown.has(shownKey(o.statement)) && claimable(o.statement) && specific(o) && isFalse(o) &&
       !qf().contentStems(o.statement).some((w) => subjectWords.has(w)) && !namesItsOwner(fact, o, ctx) && !swapsOpener(o) && fitsSubject(fact, o, ctx) &&
       sameAspect(o) && !partlySaid(fact, o, ctx));
     if (!donor) return null;

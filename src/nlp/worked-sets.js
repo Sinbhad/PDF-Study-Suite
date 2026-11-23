@@ -74,6 +74,64 @@
         explanation: `The elements of the power set of ${tex(base)} are its subsets; ${tex(answer)} is one, and each other set holds an element not in ${tex(base)}. ${rule.statement}${pageNote(rule.page)}`,
       }));
     }
+    const extraCard = (subtype) => (cards || []).find((c) => (c.rule || {}).kind === 'set-extra' && c.rule.subtype === subtype);
+    const emptySingleton = extraCard('empty-singleton');
+    if (emptySingleton) {
+      const rule = emptySingleton.rule;
+      const askCard = variant % 2 === 0;
+      if (askCard) {
+        out.push(question({
+          kind: 'set-empty-card', key: 'size', label: 'Empty Set', card: emptySingleton, seed,
+          stem: 'What is the cardinality $|\\{\\emptyset\\}|$ of the set containing only the empty set?',
+          answer: '1',
+          wrong: ['0', '2', 'Undefined'],
+          explanation: `$\\{\\emptyset\\}$ contains one element—namely the empty set $\\emptyset$—so $|\\{\\emptyset\\}| = 1$, whereas $|\\emptyset| = 0$. ${rule.statement}${pageNote(rule.page)}`,
+        }));
+      } else {
+        out.push(question({
+          kind: 'set-empty-rel', key: 'rel', label: 'Empty Set', card: emptySingleton, seed,
+          stem: 'Which statement comparing $\\emptyset$ and $\\{\\emptyset\\}$ is false?',
+          answer: '$\\emptyset = \\{\\emptyset\\}$',
+          wrong: ['$\\emptyset \\in \\{\\emptyset\\}$', '$\\emptyset \\subseteq \\{\\emptyset\\}$', '$|\\emptyset| = 0$'],
+          explanation: `$\\emptyset$ has 0 elements while $\\{\\emptyset\\}$ has 1 element ($\\emptyset$ itself), so $\\emptyset \\neq \\{\\emptyset\\}$. ${rule.statement}${pageNote(rule.page)}`,
+        }));
+      }
+    }
+    const cart = extraCard('cartesian');
+    if (cart) {
+      const rule = cart.rule;
+      const a = pool === POOLS[0] ? [1, 2] : ['x', 'y'];
+      const b = pool === POOLS[0] ? [3, 4] : ['p', 'q'];
+      const prod = [];
+      const rev = [];
+      for (const x of a) for (const y of b) {
+        prod.push(`(${x}, ${y})`);
+        rev.push(`(${y}, ${x})`);
+      }
+      const askProd = (seed + variant) % 2 === 0;
+      if (askProd) {
+        const union = [...a, ...b];
+        const diag = a.map((x, i) => `(${x}, ${b[i]})`);
+        out.push(question({
+          kind: 'set-cartesian', key: `${a}|${b}`, label: 'Cartesian Product', card: cart, seed,
+          stem: `Let $A = \\{${a.join(', ')}\\}$ and $B = \\{${b.join(', ')}\\}$. Which set equals $A \\times B$?`,
+          answer: tex(prod),
+          wrong: [tex(rev), tex(union), tex(diag)],
+          explanation: `$A \\times B$ holds every ordered pair $(x, y)$ with $x \\in A$ first and $y \\in B$ second: ${tex(prod)} ($B \\times A$ reverses the order). ${rule.statement}${pageNote(rule.page)}`,
+        }));
+      } else {
+        const m = 3;
+        const k = 4 + (seed % 2);
+        const total = m * k;
+        out.push(question({
+          kind: 'set-cartesian-size', key: `${m}x${k}`, label: 'Cartesian Product', card: cart, seed,
+          stem: `If $|A| = ${m}$ and $|B| = ${k}$, how many ordered pairs are in $A \\times B$?`,
+          answer: String(total),
+          wrong: [String(m + k), String(2 ** m), String(Math.abs(k - m) + m)],
+          explanation: `Each of the ${m} choices from $A$ pairs with ${k} choices from $B$, giving $|A \\times B| = ${m} \\cdot ${k} = ${total}$. ${rule.statement}${pageNote(rule.page)}`,
+        }));
+      }
+    }
     return out.filter(Boolean);
   }
 

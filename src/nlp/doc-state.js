@@ -2,9 +2,9 @@
  * Per-document study state: its shape and every change made to it (DOM-free, storage-free).
  * doc-store.js persists one of these per PDF; doc-session.js holds the one for the open document.
  * Shape:
- *   cards     { [cardKey]: { known?, hidden?, deleted?, front?, back?, meta?, scope?, sched? } }
- *             front/back are the student's edit of a generated card; user cards keep state under their id
- *   userCards [ { id, front, back, scope, created } ]
+ *   cards     { [cardKey]: { known?, hidden?, deleted?, front?, back?, crop?, meta?, scope?, sched? } }
+ *             front/back/crop are the student's edit of a generated card; user cards keep state under their id
+ *   userCards [ { id, front, back, crop?, scope, created } ]
  *   flags     { [sourceKey]: { at, text, questionKey } }      questions marked "Bad question"
  *   attempts  [ { kind: 'quiz'|'test', scopeId, at, score, total, retry, rows, missed? } ]   newest last
  *   overrides [ { questionKey, source, answer, typed, at } ]   typed answers the student marked "I was right"
@@ -71,13 +71,28 @@
 
   const lookup = (state, key) => state.cards[key] || null;
 
+  function normalizeCrop(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const pageNumber = parseInt(raw.pageNumber, 10);
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v)));
+    const x = clamp01(raw.x);
+    const y = clamp01(raw.y);
+    const w = Math.min(1 - x, clamp01(raw.w));
+    const h = Math.min(1 - y, clamp01(raw.h));
+    if (!(pageNumber >= 1) || !Number.isFinite(x) || !Number.isFinite(y) || !(w > 0) || !(h > 0)) return null;
+    return { pageNumber, x, y, w, h };
+  }
+
   /** The student's wording for a generated card. meta keeps badge/context/page for an orphaned edit. */
   function setEdit(state, key, edit) {
     const e = entry(state, key);
     e.front = String(edit.front);
-    e.back = String(edit.back);
+    e.back = String(edit.back == null ? '' : edit.back);
     if (edit.meta) e.meta = edit.meta;
     if (edit.scope) e.scope = edit.scope;
+    const crop = normalizeCrop(edit.crop);
+    if (crop) e.crop = crop;
+    else if (edit.crop === null) delete e.crop;
   }
 
   function setSchedule(state, key, schedule) {
@@ -86,7 +101,15 @@
 
   function addUserCard(state, card) {
     const created = card.created || Date.now();
-    const made = { id: `u-${created.toString(36)}-${state.userCards.length}`, front: String(card.front), back: String(card.back), scope: card.scope || null, created };
+    const made = {
+      id: `u-${created.toString(36)}-${state.userCards.length}`,
+      front: String(card.front),
+      back: String(card.back == null ? '' : card.back),
+      scope: card.scope || null,
+      created,
+    };
+    const crop = normalizeCrop(card.crop);
+    if (crop) made.crop = crop;
     state.userCards.push(made);
     return made;
   }
@@ -95,7 +118,12 @@
     const card = state.userCards.find((c) => c.id === id);
     if (!card) return null;
     card.front = String(edit.front);
-    card.back = String(edit.back);
+    card.back = String(edit.back == null ? '' : edit.back);
+    if (edit.crop === null) delete card.crop;
+    else if (edit.crop !== undefined) {
+      const crop = normalizeCrop(edit.crop);
+      if (crop) card.crop = crop;
+    }
     return card;
   }
 
@@ -185,7 +213,7 @@
   }
 
   const api = {
-    VERSION, empty, upgrade, lookup, setMark, setEdit, setSchedule,
+    VERSION, empty, upgrade, normalizeCrop, lookup, setMark, setEdit, setSchedule,
     addUserCard, updateUserCard, removeUserCard, restoreUserCard, migrateLegacyKnown,
     flagQuestion, unflag, isFlagged, flaggedSources, plainQuestion, addAttempt, lastAttempt, setView, addOverride,
   };

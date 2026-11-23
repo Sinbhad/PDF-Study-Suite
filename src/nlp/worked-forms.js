@@ -100,10 +100,68 @@
     return out.filter(Boolean);
   }
 
+  function englishConditionalQuestions(cards, seed, variant, question) {
+    const out = [];
+    for (const card of cards) {
+      const r = card.rule;
+      const vars = (seed + variant) % 2 === 0 ? ['u', 'v'] : ['m', 'n'];
+      const [p, q] = vars;
+      const forms = [
+        { key: 'only-if', text: `\"$${p}$ only if $${q}$\"`, target: imp(p, q), explain: `"$${p}$ only if $${q}$" says that whenever $${p}$ holds, $${q}$ must hold` },
+        { key: 'necessary', text: `\"$${q}$ is necessary for $${p}$\"`, target: imp(p, q), explain: `"$${q}$ is necessary for $${p}$" means $${p}$ cannot hold without $${q}$, i.e., $${p} \\to ${q}$` },
+        { key: 'sufficient', text: `\"$${p}$ is sufficient for $${q}$\"`, target: imp(p, q), explain: `"$${p}$ is sufficient for $${q}$" directly gives $${p} \\to ${q}$` },
+        { key: 'if-rev', text: `\"$${q}$ whenever $${p}$\"`, target: imp(p, q), explain: `"$${q}$ whenever $${p}$" means if $${p}$, then $${q}$` },
+      ];
+      const f = forms[(variant + (seed % forms.length)) % forms.length];
+      const impTex = (a, b) => `$${a} \\to ${b}$`;
+      const eqTex = `$${p} \\leftrightarrow ${q}$`;
+      const invTex = `$\\neg ${p} \\to ${q}$`;
+      out.push(question({
+        kind: 'cond-english', key: `${f.key}|${p}${q}`, label: 'Translation', card, seed,
+        stem: `Which logical expression translates ${f.text}?`,
+        answer: impTex(p, q),
+        wrong: [impTex(q, p), invTex, eqTex],
+        explanation: `${f.explain}: ${impTex(p, q)}${pageNote(r.page)}.`,
+      }));
+    }
+    return out.filter(Boolean);
+  }
+
+  function imp(a, b) {
+    return `${a} -> ${b}`;
+  }
+
+  function propositionQuestions(cards, seed, variant, question) {
+    const out = [];
+    for (const card of cards) {
+      const r = card.rule;
+      const askValid = variant % 2 === 0;
+      out.push(question({
+        kind: 'prop-check', key: askValid ? 'valid' : 'non', label: 'Propositions', card, seed,
+        stem: askValid
+          ? 'Which sentence is a proposition with a definite truth value?'
+          : 'Which sentence fails to be a proposition?',
+        answer: askValid
+          ? 'Every integer satisfies x * 0 = 0.'
+          : 'Variable inequality x + 3 > 10 holds.',
+        wrong: askValid
+          ? ['Variable equation x + 2 = 11 holds.', 'Solve x + 2 = 11 for x.', 'What truth value does p take?']
+          : ['Every positive integer exceeds 0.', 'Seven plus five equals twelve.', 'No integer has square equal to -1.'],
+        explanation: `A proposition is a declarative sentence that is either true or false (not a question, imperative, or open sentence with a free variable)${pageNote(r.page)}.`,
+      }));
+    }
+    return out.filter(Boolean);
+  }
+
   function build(cards, opts) {
     const { seed = 0, variant = 0, question } = opts;
     const of = (kind) => (cards || []).filter((c) => c.rule && c.rule.kind === kind);
-    return [...formQuestions(of('form'), seed, variant, question), ...precedenceQuestions(of('precedence'), seed, variant, question)];
+    return [
+      ...formQuestions(of('form'), seed, variant, question),
+      ...precedenceQuestions(of('precedence'), seed, variant, question),
+      ...englishConditionalQuestions(of('form-english'), seed, variant, question),
+      ...propositionQuestions(of('proposition'), seed, variant, question),
+    ];
   }
 
   const api = { build, groupings };

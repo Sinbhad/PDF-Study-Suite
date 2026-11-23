@@ -3,10 +3,11 @@
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--topbar-h) + var(--tabs-h) + var(--sp-4)); }
 body {
   margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
-  font: 400 var(--fs-md)/var(--lh-ui) var(--font-ui);
-  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  font: 400 var(--fs-md)/var(--lh-ui) var(--font-ui); font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
 }
 h1, h2, h3, h4, h5, p, ul, ol, dl, dd, figure { margin: 0; }
+h1, h2, h3, h4, h5 { text-wrap: balance; }
 ul, ol { padding: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; text-align: inherit; }
@@ -39,6 +40,9 @@ canvas { display: block; }
 
 body.is-busy { cursor: progress; }
 
+@media (max-width: 600px) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea { font-size: 1rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

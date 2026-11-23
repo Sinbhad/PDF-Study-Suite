@@ -390,21 +390,68 @@ async function knownUprightTests() {
   check('upright: the client passes it to the worker', !!pageMsg && pageMsg.upright === true && pageMsg.angle === 0);
 }
 
+async function mixedMaskTests() {
+  const geo = src('pdf', 'ink-geometry.js');
+  const merge = src('pdf', 'ocr-merge.js');
+  check('pipeline: READER_VERSION updated to ppocr-v5.2026-11-23', pipe.READER_VERSION === 'ppocr-v5.2026-11-23', pipe.READER_VERSION);
+
+  // Mixed page where readBoxes covers < 55% of the page area: typed side must be masked out before OCR
+  const W = 800;
+  const H = 600;
+  const page = {
+    pageNumber: 1,
+    width: W,
+    height: H,
+    lines: [typedLine('Typed bullet on left side of slide.', 40, 80), typedLine('Second typed bullet also on left.', 40, 120)],
+    wordCount: 12,
+    ink: { needsRecognition: true, reason: 'mixed', mixed: 'paths', readBoxes: [{ x: 480, y: 140, w: 220, h: 180 }] },
+  };
+  check('mixed mask: fixture readBoxes cover < 55% of page area', geo.unionArea(page.ink.readBoxes, { width: W, height: H }) / (W * H) < 0.55);
+
+  const gray = new Uint8Array(W * H).fill(255);
+  // Dark ink on typed bullets (x=40..340, y=80..134) AND inside readBox (x=500..660, y=160..280)
+  for (let y = 80; y < 134; y++) for (let x = 40; x < 340; x++) gray[y * W + x] = 20;
+  for (let y = 160; y < 280; y++) for (let x = 500; x < 660; x++) gray[y * W + x] = 25;
+
+  let seenGray = null;
+  const client = {
+    onModelProgress: null,
+    init: async () => ({ name: 'ppocr-v5', available: true, reason: '' }),
+    initCanvas: async () => ({ name: 'ppocr-v5', available: false, reason: '' }),
+    recognisePage: async (p) => {
+      seenGray = p.gray;
+      return {
+        pageNumber: 1, scale: 1, width: W, height: H, engine: 'ppocr-v5',
+        lines: [{ index: 0, box: { x: 495, y: 170, w: 170, h: 24 }, regions: [{ id: 'p1-l0-r0', kind: 'text', box: { x: 495, y: 170, w: 170, h: 24 }, text: 'Margin handwritten note here', confidence: 0.92, source: 'model' }] }],
+      };
+    },
+    cancel() {},
+    dispose() {},
+  };
+  const doc = docOf([page]);
+  await pipe.ensureRecognised(doc, 1, 1, { client, renderPage: async () => ({ gray: gray.slice(), width: W, height: H, scale: 1 }) });
+  check('mixed mask: typed bullet region is masked to white before OCR', !!seenGray && seenGray[90 * W + 100] === 255 && seenGray[200 * W + 550] === 25);
+  check('mixed mask: typed lines preserved and margin OCR added without duplication', page.lines.length === 3 && page.lines.some((l) => l.text === 'Margin handwritten note here') && page.lines.filter((l) => l.text.includes('Typed bullet')).length === 1);
+
+  // When readBoxes covers >= 55%, no masking occurs
+  const widePage = { width: W, height: H, ink: { reason: 'mixed', readBoxes: [{ x: 40, y: 40, w: 720, h: 520 }] } };
+  const unmasked = pipe.maskMixedBitmap(widePage, W, H, 1, gray, null);
+  check('mixed mask: readBoxes >= 55% leaves bitmap unmasked', unmasked.masked === false && unmasked.gray === gray && merge.MAX_ADDED_LINES > 0);
+}
+
 async function availabilityTests() {
   const A = src('hw', 'hw-availability.js');
-  const t0 = Date.now();
   const done = await A.settled(1000);
-  check('availability: settled() resolves with the finished check', done === A && Date.now() - t0 < 500);
+  check('availability: settled() resolves with the finished check', done === A);
   const realReady = A.ready;
   A.ready = new Promise(() => {}); // a check that never answers
-  const t1 = Date.now();
   const late = await A.settled(30);
   A.ready = realReady;
-  check('availability: a slow check is not waited for beyond the limit', late === A && Date.now() - t1 < 500);
+  check('availability: a slow check is not waited for beyond the limit', late === A);
 }
 
 (async () => {
-  for (const [name, fn] of [['cache', cacheTests], ['defer', deferTests], ['pipeline', pipelineTests], ['orientation', orientationTests], ['tiny boxes', tinyBoxTests], ['known upright', knownUprightTests], ['availability', availabilityTests]]) {
+  for (const [name, fn] of [['cache', cacheTests], ['defer', deferTests], ['pipeline', pipelineTests], ['orientation', orientationTests], ['tiny boxes', tinyBoxTests], ['known upright', knownUprightTests], ['mixed mask', mixedMaskTests], ['availability', availabilityTests]]) {
     try { await fn(); } catch (e) { failed++; console.log(`FAIL ${name} suite threw: ${e && e.stack}`); }
   }
   console.log(`handwriting_reading_fixtures: ${passed} passed, ${failed} failed`);

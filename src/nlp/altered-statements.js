@@ -121,7 +121,11 @@
     const m = hits[0];
     if (digits !== (m[3] ? 2 : 1)) return null;
     const lead = (m[0].match(/^\s+/) || [''])[0].length;
-    return { text: m[0].trim(), lo: Number(m[2]), hi: m[3] ? Number(m[3]) : null, unit: m[4], index: m.index + lead, prefix: m[1] || '' };
+    const text = m[0].trim();
+    const after = s.slice(m.index + lead + text.length);
+    // ("5 days to months" switches units across a range: blanking "5 days" asks half of a two-unit range.)
+    if (/^\s*(?:to|-|–)\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(after)) return null;
+    return { text, lo: Number(m[2]), hi: m[3] ? Number(m[3]) : null, unit: m[4], index: m.index + lead, prefix: m[1] || '' };
   }
 
   /** Every quantity a text prints, as soleQuantity describes one. */

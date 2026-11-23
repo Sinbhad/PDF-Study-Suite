@@ -194,6 +194,71 @@
     ] };
     const folioOut = S.textCleaner.processSectionPages([folioTblPg]);
     check('segmented bottom table row tagged folio stays part of its table', folioOut.tables.length === 1 && folioOut.tables[0].rows.length === 3, JSON.stringify(folioOut.tables));
+
+    // Double currency prices stay intact through unwrapProse, while control code promotes and diagram/sample numbers reject isCode
+    const lb = S.lineBuilder || (typeof require === 'function' ? require('../src/pdf/line-builder.js') : null);
+    const monoFont = new Map([['r', 'AAAAAA+Times-Roman'], ['c', 'AAAAAA+Courier']]);
+    const mixSpans = [
+      { str: 'if (val >= 4.5)', fontName: 'c', transform: [9.5, 0, 0, 9.5, 100, PAGE_H - 100], width: 85 },
+      { str: ' // order check', fontName: 'r', transform: [9.5, 0, 0, 9.5, 188, PAGE_H - 100], width: 70 },
+      { str: '{', fontName: 'c', transform: [8, 0, 0, 8, 100, PAGE_H - 112], width: 5 },
+      { str: 'res = 1;', fontName: 'c', transform: [8, 0, 0, 8, 112, PAGE_H - 112], width: 40 },
+      { str: '}', fontName: 'c', transform: [8, 0, 0, 8, 100, PAGE_H - 124], width: 5 },
+      { str: 'SensorBox', fontName: 'c', transform: [9, 0, 0, 9, 100, PAGE_H - 200], width: 50 },
+      { str: 'width = 20', fontName: 'c', transform: [9, 0, 0, 9, 100, PAGE_H - 212], width: 55 },
+      { str: 'height = 3030', fontName: 'c', transform: [9, 0, 0, 9, 100, PAGE_H - 224], width: 65 },
+      { str: '32', fontName: 'c', transform: [9, 0, 0, 9, 100, PAGE_H - 300], width: 12 },
+      { str: '115 <= largest value', fontName: 'c', transform: [9, 0, 0, 9, 100, PAGE_H - 312], width: 100 },
+    ];
+    const codeCheck = lb ? S.pdfLoader.reconstructLines(mixSpans, {}, PAGE_W, PAGE_H, { fontNames: monoFont }) : [];
+    const byT = (re) => codeCheck.find((l) => re.test(l.text));
+    check('leading if (...) // comment attaches as isCode while UML boxes and numeric sample runs reject isCode',
+      Boolean(byT(/order check/) && byT(/order check/).isCode) &&
+      !byT(/SensorBox/).isCode && !byT(/height = 3030/).isCode && !byT(/^32$/).isCode && !byT(/largest value/).isCode,
+      JSON.stringify(codeCheck.map((l) => [l.text, l.isCode])));
+
+    const curPage = { pageNumber: 8, height: PAGE_H, width: PAGE_W, lines: [
+      L('**How To 2.1** **Apply Tier Discount**', 100, { isBold: true, x0: 120 }),
+      L('If the fee is less than $128, discount is 8%, and if at least $128, discount is 16%.', 118, { fontSize: 9.5, x0: 140 }),
+    ] };
+    const curOut = S.textCleaner.processSectionPages([curPage]);
+    const ht = curOut.blocks.find((b) => /How To 2\.1/.test(b.title));
+    check('paired currency prices ($128 ... $128) in sidebar survive without mangling prose',
+      ht && /less than \$128/.test(ht.body) && /at least \$128/.test(ht.body) && !/at least128/.test(ht.body),
+      JSON.stringify(ht));
+
+    // Inline code statements with Roman comments and trailing // comment rows keep isCode=true; stacked margin figure lines quarantine cleanly
+    const cmtSpans = [
+      { str: 'values[0] = 29.95;', fontName: 'c', transform: [8, 0, 0, 8, 171, PAGE_H - 100], width: 80 },
+      { str: '// not initialized', fontName: 'r', transform: [9, 0, 0, 9, 255, PAGE_H - 100], width: 85 },
+      { str: 'values[1] = 10.0;', fontName: 'c', transform: [8, 0, 0, 8, 171, PAGE_H - 112], width: 75 },
+      { str: '// valid range 0 to 9', fontName: 'r', transform: [9, 0, 0, 9, 183, PAGE_H - 122], width: 100 },
+      { str: '~', fontName: 'r', transform: [9, 0, 0, 9, 120, PAGE_H - 145], width: 6 },
+      { str: 'Bitwise not', fontName: 'r', transform: [9, 0, 0, 9, 160, PAGE_H - 145], width: 45 },
+      { str: 'F = ~X;', fontName: 'c', transform: [8.5, 0, 0, 8.5, 240, PAGE_H - 145], width: 40 },
+    ];
+    const cmtLines = lb ? S.pdfLoader.reconstructLines(cmtSpans, {}, PAGE_W, PAGE_H, { fontNames: monoFont }) : [];
+    check('code statement + inline // comment and trailing // comment stay isCode: true while segmented table rows stay prose',
+      cmtLines.length === 4 && cmtLines.slice(0, 3).every((l) => l.isCode) && !cmtLines[3].isCode,
+      JSON.stringify(cmtLines.map((l) => [l.text, l.isCode])));
+
+    const capPg = { pageNumber: 9, height: PAGE_H, width: PAGE_W, lines: S.lineBuilder.buildLines([
+      { text: 'First prose line inside body column.', x0: 177, x1: 480, topY: 152, bottomY: 162, baselineY: 162, fontSize: 10 },
+      { text: 'Second prose line inside body column.', x0: 177, x1: 480, topY: 166, bottomY: 176, baselineY: 176, fontSize: 10 },
+      { text: 'Records should avoid duplicate rows.', x0: 177, x1: 480, topY: 180, bottomY: 190, baselineY: 190, fontSize: 10 },
+      { text: 'FIGURE 3-6', x0: 51, x1: 101, topY: 198, bottomY: 207, baselineY: 207, fontSize: 9 },
+      { text: 'Duplicate rows occur only via SQL. Tables that', x0: 177, x1: 540, topY: 202, bottomY: 212, baselineY: 212, fontSize: 10 },
+      { text: 'Margin Sample—', x0: 51, x1: 135, topY: 213, bottomY: 221.5, baselineY: 221.5, fontSize: 8.5 },
+      { text: 'you store in the database must stay unique.', x0: 177, x1: 480, topY: 213, bottomY: 223, baselineY: 223, fontSize: 10 },
+      { text: 'Repeated Cells', x0: 51, x1: 140, topY: 224, bottomY: 232.5, baselineY: 232.5, fontSize: 8.5 },
+    ], PAGE_W, PAGE_H) };
+    const lk = S.lineKinds || (typeof require === 'function' ? require('../src/pdf/line-kinds.js') : null);
+    if (lk) lk.tagPage(capPg);
+    const capOut = S.textCleaner.processSectionPages([capPg]);
+    check('left-margin FIGURE stack quarantines across body column prose without gluing caption into sentence',
+      /Tables that\s+you store in the database must stay unique\./.test(capOut.text) &&
+      !/Margin Sample/.test(capOut.text) && !/Repeated Cells/.test(capOut.text),
+      capOut.text);
   }
 
   function runLayoutChecks() {

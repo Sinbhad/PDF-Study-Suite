@@ -18,7 +18,7 @@
   const subjects = () => dep('quizSubjects', './quiz-subjects.js');
   const content = () => dep('quizContent', './quiz-content.js');
 
-  const MAX_STATEMENT_CHARS = 240;
+  const MAX_STATEMENT_CHARS = 255;
   const MIN_STATEMENT_CHARS = 20;
   const MAX_TERM_WORDS = 10;
 
@@ -104,6 +104,14 @@
     return GERUND_OPENER_RE.test(s) && s.split(/\s+/).length <= MAX_GERUND_HEADING_WORDS && !HEADING_VERB_RE.test(s);
   }
 
+  /** True when `statement` is an actual factual claim (not a heading, bare comparative, or gerund fragment). */
+  function isClaimStatement(text) {
+    const s = String(text || '').replace(/[."]+$/, '').trim();
+    if (!s || isHeadingLine(s) || EVALUATIVE_OPENER_RE.test(s)) return false;
+    if (BARE_COMPARATIVE_RE.test(s) && !/\bthan\b/i.test(s)) return false;
+    return !(GERUND_OPENER_RE.test(s) && s.split(/\s+/).length <= MAX_GERUND_HEADING_WORDS && !HEADING_VERB_RE.test(s));
+  }
+
   function isNameable(term, maxWords = MAX_TERM_WORDS) {
     const t = String(term || '').trim();
     // A list glyph inside a name ("Mild disease •Streptococcus equi") is two table cells run together.
@@ -145,7 +153,7 @@
     return typeof distinctive === 'function' ? long.some(distinctive) : long.length > 0;
   };
 
-  const api = { isSpecificClaim, isStandalone, isPointStatement, isDefinitionText, isNameable, isShouted, isRunTogether };
+  const api = { isSpecificClaim, isStandalone, isPointStatement, isClaimStatement, isDefinitionText, isNameable, isShouted, isRunTogether };
   PDFStudy.factStatements = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -40,9 +40,36 @@
     return card && card.edited ? `${name} · edited` : name;
   }
   const badge = (card) => `<span class="badge cat-${ACCENT[kindOf(card)]}">${PDFStudy.studyViews.escapeHtml(badgeText(card))}</span>`;
-  /** Cards with an empty front or back are never shown (and never counted). */
-  const isValid = (c) => !!c && PDFStudy.richBlocks.hasContent(c.front) && PDFStudy.richBlocks.hasContent(c.back);
+  /** Cards with an empty front or back are never shown (and never counted), unless backed by a page crop. */
+  const hasCrop = (c) => !!(c && c.crop && typeof c.crop === 'object' && Number(c.crop.pageNumber) >= 1 && Number(c.crop.w) > 0 && Number(c.crop.h) > 0);
+  const isValid = (c) => !!c && PDFStudy.richBlocks.hasContent(c.front) && (PDFStudy.richBlocks.hasContent(c.back) || hasCrop(c));
   const plain = (t) => (PDFStudy.richText ? PDFStudy.richText.plain(t) : String(t || ''));
+
+  function cropSize(crop) {
+    const st = PDFStudy.main && PDFStudy.main.appState;
+    const pdf = st && st.parsedPdf;
+    const n = Number(crop.pageNumber);
+    const page = (pdf && pdf.pageCache && pdf.pageCache.get(n))
+      || (pdf && Array.isArray(pdf.pages) && pdf.pages.find((p) => p && p.pageNumber === n));
+    const pw = (page && page.width) || 612;
+    const ph = (page && page.height) || 792;
+    const rw = Math.max(0.01, Math.min(1, Number(crop.w) || 0.5)) * pw;
+    const rh = Math.max(0.01, Math.min(1, Number(crop.h) || 0.35)) * ph;
+    const w = 600;
+    const h = Math.max(1, Math.round((w * rh) / Math.max(1, rw)));
+    return { w, h };
+  }
+
+  function cropHtml(card, backHtml) {
+    const c = card.crop;
+    const sz = cropSize(c);
+    const esc = PDFStudy.studyViews.escapeHtml;
+    const page = Number(c.pageNumber);
+    const label = `Cropped area from page ${page}`;
+    const canvas = `<div class="fc-crop-wrap"><canvas class="fc-crop-canvas" width="${sz.w}" height="${sz.h}" style="aspect-ratio:${sz.w} / ${sz.h}" data-crop-page="${page}" data-crop-x="${Number(c.x) || 0}" data-crop-y="${Number(c.y) || 0}" data-crop-w="${Number(c.w) || 0}" data-crop-h="${Number(c.h) || 0}" role="img" aria-label="${esc(label)}"></canvas></div>`;
+    const caption = backHtml ? `<div class="fc-crop-caption">${backHtml}</div>` : '';
+    return `<div class="fc-crop-block">${canvas}${caption}</div>`;
+  }
 
   function faces(card) {
     const sv = PDFStudy.studyViews;
@@ -52,6 +79,7 @@
     const backLen = plain(card.back).length;
     const front = sv.block(sv.pageText(card.front), frontLen > 110 ? 'is-long' : '');
     const back = sv.block(sv.pageText(card.back), backLen < 60 && !/\n/.test(String(card.back || '').trim()) ? 'is-short' : '');
+    const backBody = hasCrop(card) ? cropHtml(card, back) : back;
     return `
       <div class="fc-face fc-front">
         <div class="fc-top">${badge(card)}${ctx}</div>
@@ -60,7 +88,7 @@
       </div>
       <div class="fc-face fc-back">
         <div class="fc-top"><span class="badge cat-primary">Answer</span>${ctx}</div>
-        <div class="fc-text">${back}</div>
+        <div class="fc-text">${backBody}</div>
         <p class="fc-hint">Click or press Space to flip back</p>
       </div>`;
   }
@@ -109,8 +137,9 @@
   /** Links for the card on screen, then links for the whole deck. */
   function cardLinks(card) {
     const sv = PDFStudy.studyViews;
+    const pageNum = card.pageNumber || card.page || (card.crop && card.crop.pageNumber);
     return `<div class="fc-links">
-        ${sv.pageJump(card.pageNumber || card.page)}
+        ${sv.pageJump(pageNum)}
         <button class="btn-link act" id="fcEditBtn" type="button" title="Shortcut: E">Edit</button>
         <button class="btn-link act" id="fcDismissBtn" type="button" title="Take this card out of the deck. Shortcut: H">Hide card</button>
         <button class="btn-link act act-danger" id="fcDeleteBtn" type="button" title="Shortcut: Delete">Delete</button>
@@ -183,7 +212,7 @@
   }
 
   PDFStudy.flashcardFaces = {
-    KINDS, kindOf, badgeText, isValid, faces, filterChips, browseRow, reviewRow, cardLinks, restoreLine, listItems,
+    KINDS, kindOf, badgeText, hasCrop, isValid, faces, filterChips, browseRow, reviewRow, cardLinks, restoreLine, listItems,
     deckBody, emptyDeck, plain,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.flashcardFaces;

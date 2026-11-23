@@ -13,7 +13,7 @@ It runs on your device, in your browser: no account, no internet needed, and you
 - **Summaries that keep the math.** Definitions, theorems and formulas are pulled out and shown as formatted text and equations, with a link back to the page they came from.
 - **Flashcards.** Term and definition cards, theorem cards, and the question-and-answer slides your lecturer already put in the deck. Mark cards as known, filter by kind, export to Anki.
 - **A quiz for every section.** Pick a chapter, a section or a slide range and get multiple choice, fill-in-the-blank, true/false and show-the-answer questions built from that material. When you finish you get your score and a review of every answer, missed ones first, with a one-click retry. There is also a longer practice test with an optional timer.
-- **Reads pages that are pictures (local build, optional install).** Slides that are a photo or a screenshot, scanned pages and handwritten notes have no selectable text. On your own computer the app can read them with a small text-recognition model that runs on your device, after a one-time install of about 34 MB (see below). The typed text is shown first and the picture pages are read after it, with a Stop button. Lines the reader is unsure of are left out until you check them. This is not on the hosted page yet. Typed PDFs need nothing extra.
+- **Reads pages that are pictures (local build, optional install).** Slides that are a photo or a screenshot, scanned pages and handwritten notes have no selectable text. On your own computer, deterministic stroke/layout analysis plus optional local on-device optical character recognition (about 34 MB in `vendor/hw/`, see below) reads them offline. The typed text is shown first and the picture pages are read after it, with a Stop button. Lines the reader is unsure of are left out until you check them. You can also turn any selected PDF page region directly into a **picture-crop flashcard**. Typed PDFs need nothing extra.
 - **Skips the filler.** Copyright notices, author pages, prefaces, photo credits and figure labels are left out. Exercise sets are kept out of the summaries.
 - **Built-in reader.** View the original page beside your notes with split view.
 - **Works on a phone.** The layout adapts to small screens, and there are light and dark themes.
@@ -63,10 +63,10 @@ python tools/fetch-handwriting-model.py --ppocr-only
 
 Start the app again and it switches reading on by itself when the files are there. After that it works offline like the rest. What to expect:
 
-- The reader is a small neural model (PP-OCRv5) that runs in your browser. Your file is never uploaded.
+- The reader uses optional local on-device optical character recognition (PP-OCRv5 in `vendor/hw/`) running in your browser, paired with 100% deterministic page flattening, shadow normalization, stroke-safe rule stripping, and geometric region isolation. Your file is never uploaded.
 - It is slow: on the laptop it was measured on, a slide that is a picture took a few seconds, so a deck with two dozen of them takes a couple of minutes. The typed slides are ready first and you can study while the rest is read; **Stop** ends it.
 - A page that has been read is remembered in your browser, so opening the same file again does not read it again.
-- It reads printed text on slides and scans. Handwriting has only been tried on pages drawn with handwriting-style fonts, not on real notes, so check what it read with **Review** before relying on it.
+- It reads printed text on slides and scans, isolates handwritten margin notes and untexted slide figures away from typed bullets, and strips paper rules without breaking crossing characters. Always check recognized handwriting with **Review** before relying on it.
 
 ## Using it
 
@@ -87,8 +87,8 @@ If the app guesses the document type wrong, click the **Slides** / **Textbook** 
 ## Good to know
 
 - **Your files stay on your computer.** The app is a small local web page; the PDF is read by your browser and never sent anywhere.
-- **Summaries, cards and questions are rule-based.** They are built from what the PDF actually says, with no language model, so quality depends on the document. Material with clear definitions, theorems and formulas works best; sections that are all prose get fewer and simpler questions.
-- **Pages that are pictures need the optional page reader.** Without it (the hosted page, or a local copy where it was not installed) only the selectable text already in the PDF is used: image-only and handwritten pages open in the reader but give no summary, flashcards or quiz. The page reader is a small on-device neural model, the one part of the app that is not rule-based.
+- **Extraction, stroke analysis, summaries, cards and questions are 100% deterministic and rule-based.** Everything runs locally from explicit rules and layout analysis, with no language model and no cloud API. Outlines, definitions, theorems, formulas, picture-crop flashcards, summaries, and quizzes are built deterministically from what the PDF actually says, so quality depends on the document. Material with clear definitions, theorems and formulas works best; sections that are all prose get fewer and simpler questions.
+- **Pages that are pictures use optional local on-device OCR.** Without `vendor/hw/` installed (the hosted page, or a local copy where it was not installed) only the selectable text already in the PDF is used, while picture-crop cards let you turn any selected PDF page region directly into a flashcard. With `vendor/hw/` installed locally, optional on-device optical character recognition reads scanned, handwritten, and untexted slide regions inside your browser.
 - **Textbooks work best when the PDF has bookmarks** (a built-in table of contents), which is how chapters and sections are found.
 - Always check anything important against the source page. The **View p. N** links are there for that.
 
@@ -112,7 +112,7 @@ index.html        page shell and script order
 app.py            tiny local web server (no-cache), opens the browser
 src/pdf/          text extraction: lines, columns, math, slides, book outline, filler removal
 src/nlp/          summaries, key terms, flashcards, quiz and practice-test generation
-src/hw/           reading pages that are pictures (on-device model; on only where vendor/hw/ is installed)
+src/hw/           deterministic stroke/region pre-processing and optional local on-device OCR (on only where vendor/hw/ is installed)
 src/ui/           views, outline, reader, theme, storage
 styles/           design tokens and component styles
 tests/            fixture suites and the verification script

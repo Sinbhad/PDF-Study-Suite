@@ -197,5 +197,34 @@ check('typed-questions: action clause without noun genus is refused as standalon
   !actionPrompt.some((q) => q.type === 'typed' && /Which term is defined as/i.test(q.question) && q.answer === 'trigger'),
   show(actionPrompt));
 
+const splitDoseCard = { front: 'Anesthetic — 2% Lidocaine (toxic doses)', back: '• Goats: 4-5 mg/kg\n• Cows: 8 mg/kg', sourceKind: 'list', page: 2 };
+const splitNums = tv.numbers([splitDoseCard], { specific: () => true });
+check('number: multi-species dose card uses per-line source so Cows is independent of Goats',
+  splitNums.length === 2 && splitNums[0].source !== splitNums[1].source && !splitNums[0].source.includes('Cows') && !splitNums[1].source.includes('Goats'));
+
+const ttMod = require('../src/nlp/typed-terms.js');
+check('typed-terms: possessive apostrophe folds cleanly ("Hansen\'s" / "Hansen’s")',
+  ttMod.checkTerm(shape.make({ question: 'q', answer: "Hansen's type 1" }), 'hansens type 1', {}).correct &&
+  ttMod.checkTerm(shape.make({ question: 'q', answer: 'Hansen’s type 1' }), 'hansens type 1', {}).correct &&
+  ttMod.checkTerm(shape.make({ question: 'q', answer: "Hansen's disease" }), 'hansen disease', {}).correct);
+check('typed-terms: safe parenthetical acronym accepted while keeping full-phrase check',
+  ttMod.checkTerm(shape.make({ question: 'q', answer: 'Direct fluorescent antibody (DFA) test' }), 'DFA', { scope: '' }).correct &&
+  ttMod.checkTerm(shape.make({ question: 'q', answer: 'Direct fluorescent antibody (DFA) test' }), 'Direct fluorescent antibody test', { scope: '' }).correct);
+
+const enumListSent = 'Symptoms include fever, coughing, and e.g., nasal discharge.';
+const tqMod = require('../src/nlp/typed-questions.js');
+check('typed-questions: LIST_BLANK_RE refuses ambiguous blank inside "e.g., ________" enumeration',
+  tqMod.forSentence(enumListSent, {
+    terms: [{ text: 'nasal discharge', head: 'discharge', rank: 0, order: 0 }],
+    sentences: [enumListSent],
+    text: enumListSent,
+    definitions: [],
+    counts: new Map([['fever', 2], ['coughing', 2], ['nasal', 2], ['discharge', 2]]),
+  }) === null);
+
+const arrayBoundTyped = tv.worked([{ rule: { kind: 'array', algorithm: 'bounds', page: 370 }, subject: 'Java' }], { seed: 0, variant: 0 });
+check('typed-values: worked emits array max valid index with Array indexing subject',
+  arrayBoundTyped.length === 1 && arrayBoundTyped[0].subject === 'Array indexing' && /^\d+$/.test(arrayBoundTyped[0].answer));
+
 console.log(`typed questions: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

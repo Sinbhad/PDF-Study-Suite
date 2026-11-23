@@ -2,7 +2,7 @@
  * Math-aware line formatter: turns one baseline row of spans into
  *   { text, formattedText, isBold, hasMath, isCode }
  * text: plain Unicode (x^2, (a)/(b)); formattedText: prose with **bold** terms plus TeX math in `$...$`,
- * or a whole-line display formula as `$$...$$` (contract ratified on the swarm board, #9 / #10 / #13).
+ * or a whole-line display formula as `$$...$$`.
  * Superscripts / subscripts come from font scale + baseline shift; 2D fractions, radicals, cases and
  * operator bounds arrive pre-built as synthetic spans ({ tex, plain }) from formula-builder.js.
  */
@@ -81,9 +81,43 @@
     return out;
   }
 
+  /** Splits outer opening/closing quotation marks (never primes) into plain prose spans before math grouping. */
+  function detachOuterQuotes(spans) {
+    const out = [];
+    for (const s of spans) {
+      if (!s || s.tex || !s.text) { out.push(s); continue; }
+      const raw = String(s.text);
+      const leadM = raw.match(/^([“‘"]+)(.*)$/);
+      const bodyStr = leadM ? leadM[2] : raw;
+      const trailM = bodyStr.match(/^(.*?)([.,;:!?]*[”’"]+[.,;:!?]*)$/);
+      const core = trailM ? trailM[1] : bodyStr;
+      if (!leadM && !trailM) { out.push(s); continue; }
+      const total = Math.max(1, raw.length);
+      const w = Math.max(0, (s.x1 || 0) - (s.x0 || 0));
+      let curX = s.x0 || 0;
+      if (leadM && leadM[1]) {
+        const lw = w * (leadM[1].length / total);
+        out.push({ ...s, text: leadM[1], plain: leadM[1], x0: curX, x1: curX + lw, isItalic: false, isMath: false, __quote: true });
+        curX += lw;
+      }
+      if (core) {
+        const cw = w * (core.length / total);
+        out.push({ ...s, text: core, ...(s.plain ? { plain: core } : {}), x0: curX, x1: curX + cw });
+        curX += cw;
+      }
+      if (trailM && trailM[2]) {
+        const tw = w * (trailM[2].length / total);
+        out.push({ ...s, text: trailM[2], plain: trailM[2], x0: curX, x1: curX + tw, isItalic: false, isMath: false, __quote: true });
+      }
+    }
+    return out;
+  }
+
   function isProse(s) {
     if (s.tex || s.__scriptBase || s.__operand) return false;
+    if (s.__quote) return true;
     const text = (s.text || '').trim();
+    if (/^\$\s*\d/.test(text)) return true;
     // An operator set in the program font ("==" in "the == operator") is code in a sentence, not a formula
     if (s.isCode && !s.isMath) return true;
     const isFn = (w) => T().FUNC_RE.test(w);
@@ -202,28 +236,57 @@
       return { text, formattedText: text ? `\`${text.replace(/`/g, "'")}\`` : '', isBold: false, hasMath: false, isCode: true };
     }
     const MR = mathRuns();
-    const spans = detachScriptBases(MR ? MR.splitOperands(rawSpans) : rawSpans);
+    const qSplit = detachOuterQuotes(rawSpans);
+    const spans = detachScriptBases(MR ? MR.splitOperands(qSplit) : qSplit);
     const role = roles(spans);
+    const isCurrency = (idx) => {
+      const cur = (spans[idx].text || '').trim();
+      if (/^\$\s*\d/.test(cur)) return true;
+      if (cur === '$' && spans[idx + 1] && /^\d/.test((spans[idx + 1].text || '').trim()) &&
+        spans[idx + 1].x0 - spans[idx].x1 < (spans[idx].fontSize || 10) * 0.45) return true;
+      if (idx > 0 && /^\d/.test(cur) && (spans[idx - 1].text || '').trim() === '$' &&
+        spans[idx].x0 - spans[idx - 1].x1 < (spans[idx].fontSize || 10) * 0.45) return true;
+      return false;
+    };
     let pieces = [];
     spans.forEach((s, i) => {
       const scripted = role[i + 1] && role[i + 1] !== 'base' && spans[i + 1].x0 - s.x1 < s.fontSize * 0.4 &&
         (s.__scriptBase || /^[A-Za-z0-9()]+$/.test((s.text || '').trim()));
-      const prose = !s.tex && role[i] === 'base' && !scripted && (isProse(s) || isShortProseWord(spans, i) || wordPiece(spans, i));
+      const prose = !s.tex && role[i] === 'base' && !scripted &&
+        (isProse(s) || isCurrency(i) || isShortProseWord(spans, i) || wordPiece(spans, i));
       const last = pieces[pieces.length - 1];
       if (!prose && last && last.math) {
         last.spans.push(s);
         last.roles.push(role[i]);
       } else pieces.push({ math: !prose, spans: [s], roles: [role[i]] });
     });
-    if (MR) pieces = MR.balance(pieces);
+    if (MR) {
+      for (let pass = 0; pass < 4; pass++) {
+        const prevSig = pieces.map((p) => `${p.math ? 'M' : 'P'}:${p.spans.length}`).join('|');
+        pieces = MR.balance(pieces);
+        const nextSig = pieces.map((p) => `${p.math ? 'M' : 'P'}:${p.spans.length}`).join('|');
+        if (nextSig === prevSig) break;
+      }
+    }
     const out = [];
     for (const p of pieces) {
       const opText = p.math && MR ? MR.operatorOnly(p.spans) : null;
       // A lone operator between words ("**SKU** → **Price**", "the == operator") reads as text
       const lone = opText && pieces.length > 1;
       if (p.math && !lone && runIsMath(p.spans, p.roles)) {
-        const { tex, tail } = MR ? MR.outerPunct(spansToTex(p.spans)) : { tex: spansToTex(p.spans), tail: '' };
-        out.push({ first: p.spans[0], last: p.spans[p.spans.length - 1], text: spansToPlain(p.spans), fmt: `$${tex}$${tail}`, bold: false, math: true });
+        const rawOuter = MR ? MR.outerPunct(spansToTex(p.spans)) : { tex: spansToTex(p.spans), tail: '' };
+        let tex = rawOuter.tex;
+        let lead = '';
+        let tail = rawOuter.tail || '';
+        const lq = tex.match(/^([“‘"]+)(.*)$/);
+        if (lq) { lead = lq[1]; tex = lq[2]; }
+        const tq = tex.match(/^(.*?)([.,;:!?]*[”’"]+[.,;:!?]*)$/);
+        if (tq) { tex = tq[1]; tail = `${tq[2]}${tail}`; }
+        if (tex.trim()) {
+          out.push({ first: p.spans[0], last: p.spans[p.spans.length - 1], text: spansToPlain(p.spans), fmt: `${lead}$${tex}$${tail}`, bold: false, math: true });
+        } else {
+          out.push({ first: p.spans[0], last: p.spans[p.spans.length - 1], text: spansToPlain(p.spans), fmt: `${lead}${tail}` || null, bold: false, math: false });
+        }
       } else if (lone) {
         out.push({ first: p.spans[0], last: p.spans[p.spans.length - 1], text: opText, fmt: null, bold: false, math: false });
       } else {

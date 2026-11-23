@@ -16,8 +16,8 @@
 
   // Longest box body kept, in characters (cut at a sentence end).
   const BOX_MAX_CHARS = 600;
-  // A common-error box shows its subtitle and at most this many sentences of its text.
-  const PITFALL_SENTENCES = 2;
+  // A common-error box shows its subtitle and up to this many sentences of its text.
+  const PITFALL_SENTENCES = 4;
   // A term name longer than this many words is a phrase, not a term.
   const TERM_MAX_WORDS = 5;
   // Table rows shown; a table is read as a table when this share of its rows has the full column count.
@@ -114,7 +114,12 @@
     const tok = dep('tokenizer', './tokenizer.js');
     const st = dep('summaryStatements', './summary-statements.js');
     const sentences = segments.flatMap((seg) => (tok ? tok.splitSentences(seg) : [seg]));
-    const ok = sentences.filter((s) => { const r = st ? st.rejectReason(s) : null; return !r || r === 'length'; });
+    const ok = [];
+    sentences.forEach((s) => {
+      const r = st ? st.rejectReason(s) : null;
+      const followUp = ok.length > 0 && r === 'dangling' && /^(?:Instead|However|In\s+this\s+case)\b/i.test(s.trim());
+      if (!r || r === 'length' || followUp) ok.push(s);
+    });
     return ok.map((s, i) => ({ s, i, v: st ? st.score(s, {}) : 0 }))
       .sort((a, b) => b.v - a.v).slice(0, max).sort((a, b) => a.i - b.i).map((x) => x.s).join(' ');
   }
@@ -214,9 +219,24 @@
     const byPage = new Map();
     out.forEach((t) => byPage.set(t.pageNumber, [...(byPage.get(t.pageNumber) || []), t]));
     for (const [page, list] of byPage) {
-      const captions = ((ctx.captionsByPage && ctx.captionsByPage.get(page)) || []).map(plain).join(' ');
+      const capLines = ((ctx.captionsByPage && ctx.captionsByPage.get(page)) || []).map(plain);
+      const captions = capLines.join(' ');
       const labels = [...captions.matchAll(/\bTABLE\s+([A-Z]?\d+(?:[.\-]\d+)*)\b/gi)].map((m) => `Table ${m[1]}`);
-      if (labels.length === list.length) list.forEach((t, i) => { t.label = labels[i]; });
+      if (labels.length === list.length) {
+        list.forEach((t, i) => { t.label = labels[i]; });
+      } else if (labels.length && list.length) {
+        // Match a table to its page caption by shared non-trivial header/formula tokens when another captioned table wasn't extracted.
+        list.forEach((t) => {
+          const headText = norm((t.header || (t.rows && t.rows[0]) || []).join(' '));
+          const hit = capLines.find((c) => {
+            const lm = c.match(/\bTABLE\s+([A-Z]?\d+(?:[.\-]\d+)*)\b/i);
+            if (!lm) return false;
+            const expr = norm(c.slice(lm.index + lm[0].length));
+            return expr.length >= 6 && headText && expr.split(' ').filter((w) => w.length >= 2).slice(-3).every((w) => headText.includes(w));
+          });
+          if (hit) t.label = `Table ${hit.match(/\bTABLE\s+([A-Z]?\d+(?:[.\-]\d+)*)\b/i)[1]}`;
+        });
+      }
     }
     return out;
   }
@@ -277,9 +297,14 @@
     const proseColumn = Array.from({ length: width }, (_, k) => rows.map((r) => wordsIn(r[k])))
       .some((counts) => counts.reduce((a, b) => a + b, 0) / counts.length >= PROSE_CELL_WORDS);
     if (!header && !proseColumn && !truthTable(rows)) return null;
+    const noQHead = !/^Q\b/.test(headCells[0] || '');
+    const cleanRows = rows.slice(0, MAX_TABLE_ROWS + 1).map((r, ri) => {
+      if (ri === 0 || !noQHead) return r;
+      return r.map((cell, ci) => (ci === 0 ? String(cell || '').replace(/^Q\s+(?=[01X](?:\s+[01X]){1,3}$)/, '') : cell));
+    });
     return {
       title: captionOf((ctx.captionsByPage && ctx.captionsByPage.get(t.pageNumber)) || [], t.label),
-      rows: rows.slice(0, MAX_TABLE_ROWS + 1),
+      rows: cleanRows,
       more: Math.max(0, rows.length - MAX_TABLE_ROWS - 1),
       page: t.pageNumber,
     };
@@ -289,18 +314,26 @@
   function context(lines) {
     const linesByBlock = new Map();
     const captionsByPage = new Map();
-    for (const l of lines || []) {
+    const list = lines || [];
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
       if (!l) continue;
       if (l.blockId) {
         if (!linesByBlock.has(l.blockId)) linesByBlock.set(l.blockId, []);
         linesByBlock.get(l.blockId).push(l);
       }
       if (l.kind === 'caption') {
+        let txt = String(l.text || '');
+        const next = list[i + 1];
+        if (next && next.pageNumber === l.pageNumber && next.kind !== 'caption' &&
+          /(?:,|\b(?:and|or|of|for|the))\s*$/i.test(plain(txt)) && plain(next.text).length <= 36 && /\.\s*$/.test(plain(next.text))) {
+          txt = `${txt.trim()} ${String(next.text || '').trim()}`;
+        }
         if (!captionsByPage.has(l.pageNumber)) captionsByPage.set(l.pageNumber, []);
-        captionsByPage.get(l.pageNumber).push(l.text);
+        captionsByPage.get(l.pageNumber).push(txt);
       }
     }
-    return { linesByBlock, captionsByPage, lines: lines || [] };
+    return { linesByBlock, captionsByPage, lines: list };
   }
 
   const api = { item, table, separateTables, context, boxTerm, boxTerms, trimBody, flagOf, repairSwallowed };

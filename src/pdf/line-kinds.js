@@ -97,6 +97,14 @@
         if (!sameRegion(l, c) || c.kind || c.isCode || c.hasBullet) break;
         const size = c.fontSize || 0;
         const gap = gapOf(last, c);
+        const capRight = Math.max(l.x1 || 0, last.x1 || 0);
+        const capLeft = Math.min(l.x0 || 0, last.x0 || 0);
+        const disjointCol = Number.isFinite(c.x0) && Number.isFinite(c.x1) &&
+          (c.x0 > capRight + 20 || c.x1 < capLeft - 20);
+        if (disjointCol) {
+          if (Number.isFinite(c.topY) && Number.isFinite(last.bottomY) && c.topY - last.bottomY > (l.fontSize || 10) * 1.8) break;
+          continue;
+        }
         const fits = Math.abs(size - (l.fontSize || 0)) <= CAPTION_SIZE_TOL && size < body * SMALL;
         if (!fits || gap > (size || 10) * CAPTION_GAP || gap < -(size || 10)) break;
         c.kind = 'caption';
@@ -173,6 +181,60 @@
     }
   }
 
+  const CAPTION_NOTE_RE = /^Below\s+each\s+(?:symbol|diagram|figure|graphic|block)\b.*\b(?:descriptive\s+title|not\s+part\s+of\s+the\s+symbol)\b/i;
+  const HOMEWORK_START_RE = /^(?:Work\s+through|Complete|Answer|Solve)\s+(?:Review(?:\s+Questions)?|Exercises?|Problems?|Case\s+Questions|Project\s+Questions)\b/i;
+  const HOMEWORK_INLINE_RE = /\b((?:Work\s+through|Complete|Answer|Solve)\s+(?:Review\s+Questions|Case\s+Questions|Project\s+Questions|Review(?=\s*$))\b.*)$/i;
+  const HOMEWORK_CONT_RE = /\b(?:Questions\s+\d|case\s+questions|project\s+questions|at\s+the\s+end\s+of\s+the\s+chapter|Review\s+Questions\s+\d|Ask\s+your\s+instructor\s+for\s+help)\b/i;
+
+  /** Tags inline/standalone homework assignment directives and graphic-symbol accessibility captions. */
+  function tagHomeworkAndNotes(lines) {
+    let hwActive = false;
+    let hwBase = null;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l || l.kind) { hwActive = false; continue; }
+      const plain = plainOf(l);
+      if (CAPTION_NOTE_RE.test(plain)) {
+        l.kind = 'caption';
+        hwActive = false;
+        continue;
+      }
+      if (hwActive) {
+        const same = hwBase && sameRegion(hwBase, l) && gapOf(lines[i - 1], l) <= (l.fontSize || 10) * 1.5;
+        if (same && (HOMEWORK_CONT_RE.test(plain) || /^[a-z]/.test(plain))) {
+          const doneAt = plain.match(/^((?:.*?if\s+necessary|necessary|.*?at\s+the\s+end\s+of\s+the\s+chapter)\.)\s+([A-Z].*)$/i);
+          if (doneAt && !/^Ask\s+your\s+instructor\b/i.test(doneAt[2])) {
+            l.__trimHomeworkHead = doneAt[1];
+            hwActive = false;
+          } else {
+            l.kind = 'homework';
+            if (/\bat\s+the\s+end\s+of\s+the\s+chapter\.\s*$/i.test(plain) && !/\bAsk\s+your\s+instructor\b/i.test(plain) || /\bif\s+necessary\.\s*$/i.test(plain)) hwActive = false;
+          }
+          continue;
+        }
+        hwActive = false;
+      }
+      if (HOMEWORK_START_RE.test(plain) && (!/\bReview\s*$/i.test(plain) || /^Questions\b/i.test(plainOf(lines[i + 1] || {})))) {
+        l.kind = 'homework';
+        hwActive = !/\bchapter\.\s*$/i.test(plain) && !/\bif\s+necessary\.\s*$/i.test(plain);
+        hwBase = l;
+        continue;
+      }
+      const inl = plain.match(HOMEWORK_INLINE_RE);
+      if (inl) {
+        const splitReview = /\bReview\s*$/i.test(inl[1]);
+        const nextPlain = lines[i + 1] ? plainOf(lines[i + 1]) : '';
+        if (splitReview && !/^Questions\b/i.test(nextPlain)) continue;
+        const idx = plain.lastIndexOf(inl[1]);
+        if (idx > 0 && /[.!?]\s+$/.test(plain.slice(0, idx))) {
+          l.__trimHomeworkTail = inl[1];
+          hwActive = true;
+          hwBase = l;
+        }
+      }
+    }
+  }
+
   /** Sets line.kind on the page's non-content lines; returns the page. Lines already carrying a kind are kept. */
   function tagPage(page) {
     if (!page || !Array.isArray(page.lines)) return page;
@@ -190,6 +252,7 @@
     tagCaptions(lines, body);
     tagObjectives(lines, body);
     tagBiographies(lines);
+    tagHomeworkAndNotes(lines);
     return page;
   }
 

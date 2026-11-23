@@ -28,6 +28,12 @@
   const QUIZ_GAME_RE = /\b(?:kahoot|poll\s*everywhere|clicker|quiz\s+question|question\s+time|pop\s+quiz)\b/i;
   const CONTACT_RE = /@[\w-]+\.\w|\b(?:https?:\/\/|www\.)|\b(?:DVM|PhD|MD|MSc|DACV\w*|Dipl\.?)\b|\(\d{3}\)\s*\d{3}/;
   const URL_RE = /^(?:https?:\/\/|www\.)\S+$/i;
+  // Transition divider ("Left Side" / "But First... A bit of Review") or conversational advice ("If you take one thing away from this lecture...").
+  const TRANSITION_DIVIDER_RE = /^(?:left|right)(?:\s+side)?$|\b(?:a\s+bit\s+of\s+review|but\s+first\b)/i;
+  const CONVERSATIONAL_ASIDE_RE = /\b(?:if\s+you\s+take\s+one\s+thing\s+away|from\s+this\s+lecture)\b/i;
+  // Clinical diagnostic/differential cues keep MAT/titer/workup case slides inside the deck outline while narrative vignettes remain skipped.
+  const DIAGNOSTIC_CASE_RE = /\b(?:differential\s+diagnosis|diagnostics?|bloodwork|urinalysis|serology|antibody|titers?|assay|elisa|western\s+blot|\bmat\b)\b/i;
+  const ASPECT_SUFFIX_RE = /\b(?:life\s+cycle|anatomy|pathology|pathogenesis|clinical\s+signs|diagnosis|treatment|management|prevention)\s*$/i;
 
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   function contentWords(title) {
@@ -75,9 +81,15 @@
     if (slide.kind === 'title' || (index === 0 && bullets.length <= 3 && bullets.some((b) => CONTACT_RE.test(b)))) return 'skip';
     if (OBJECTIVES_RE.test(title) || (bullets[0] && bullets[0].length <= 30 && OBJECTIVES_RE.test(bullets[0]))) return 'objectives';
     if (CLOSING_RE.test(title) || REFERENCES_RE.test(title) || URL_RE.test(title)) return 'skip';
+    if (CONVERSATIONAL_ASIDE_RE.test(title) || bullets.some((b) => /\bsomething\s+is\s+deeply\s+wrong\b/i.test(b))) return 'skip';
+    if (TRANSITION_DIVIDER_RE.test(title) || (bullets.some((b) => /^but\s+first\b|a\s+bit\s+of\s+review/i.test(b)) && bullets.every((b) => b.split(/\s+/).length <= 8))) return 'skip';
     if (QUIZ_GAME_RE.test(title) && bullets.length < 3) return 'skip';
     if (bullets.length && bullets.filter((b) => CONTACT_RE.test(b) || URL_RE.test(b.trim())).length / bullets.length > 0.5) return 'skip';
-    if (isCase(slide)) return 'case';
+    if (isCase(slide)) {
+      const hasTable = Boolean(slide.table && (slide.table.rows || []).length >= 2);
+      const hasDiag = bullets.some((b) => DIAGNOSTIC_CASE_RE.test(b));
+      return hasTable || hasDiag ? 'content' : 'case';
+    }
     if (slide.kind === 'section' || (!bullets.length && !slide.table && !(slide.qa || []).length)) return credibleTitle(title) ? 'header' : 'skip';
     // A divider slide: a heading over a picture whose only text is a short caption ("Sgt. Pepper").
     if (bullets.length === 1 && bullets[0].split(/\s+/).length <= DIVIDER_CAPTION_WORDS && !slide.table && credibleTitle(title)) return 'header';
@@ -88,8 +100,16 @@
     const cf = dep('contentFilter', './content-filter.js');
     const kind = cf.slideKind(slide);
     if (kind === 'objectives') return 'objectives';
-    // A case is kept as a role of its own: the outline skips it together with the slides that continue it.
-    if (kind === 'case') return 'case';
+    // A case with diagnostic tables/workup stays accessible as clinical diagnostic content; narrative vignettes skip with follow-ups.
+    if (kind === 'case') {
+      const hasTable = Boolean(slide.table && (slide.table.rows || []).length >= 2);
+      const hasDiag = bulletsOf(slide).some((b) => DIAGNOSTIC_CASE_RE.test(b));
+      return hasTable || hasDiag ? 'content' : 'case';
+    }
+    // Substantial reference tables marked "aside" ("Do not memorize" taxonomy/host tables) belong in the study outline.
+    if (kind === 'aside' && (slide.kind === 'table' || (slide.table && (slide.table.rows || []).length >= 3))) {
+      return ownRole(slide, index);
+    }
     return cf.isStudyContent(slide) ? ownRole(slide, index) : 'skip';
   }
 
@@ -110,8 +130,9 @@
     };
     list.forEach((slide, i) => {
       const r = role(slide, i);
-      // A case runs on over the following slides that keep its title.
-      if (r === 'case' || (caseTitle && sameTopic(caseTitle, slide.title) && r === 'content')) {
+      // A case runs on over narrative follow-up slides that keep its title, never swallowing diagnostic/table slides.
+      const hasDiagTable = Boolean(slide.table && (slide.table.rows || []).length >= 2);
+      if (r === 'case' || (caseTitle && sameTopic(caseTitle, slide.title) && !hasDiagTable && r === 'content')) {
         caseTitle = slide.title;
         return;
       }
@@ -127,8 +148,18 @@
         return;
       }
       if (header) {
-        if (relates(header.title, slide.title)) openSection(header.title, header.slideNumber);
-        else section = null;
+        if (relates(header.title, slide.title)) {
+          // A sibling aspect slide ("Fasciola hepatica life cycle") before "Fasciola hepatica pathology" shares a parent subject, not section ownership.
+          const sharedPrefix = ASPECT_SUFFIX_RE.test(header.title)
+            ? header.title.replace(ASPECT_SUFFIX_RE, '').replace(/\s*[-–—:]\s*$/, '').trim()
+            : '';
+          const secHeading = sharedPrefix && sharedPrefix.split(/\s+/).length >= 2 && norm(slide.title).startsWith(norm(sharedPrefix))
+            ? sharedPrefix
+            : header.title;
+          openSection(secHeading, header.slideNumber);
+        } else {
+          section = null;
+        }
         header = null;
       }
       const topics = section ? section.topics : null;
@@ -142,11 +173,26 @@
       if (!continues && !(section && !section.topics.length)) openSection(slide.title, slide.slideNumber);
       section.topics.push({ title: slide.title, slides: [slide] });
     });
+    // When an aspect-qualified opening slide ("Etiology of Pneumonia") grouped sibling aspects ("Clinical signs of pneumonia"), promote the shared subject ("Pneumonia").
+    const qs = dep('quizSubjects', './quiz-subjects.js');
+    sections.forEach((sec) => {
+      if (sec.topics.length < 2 || !qs || !qs.specificOf) return;
+      const specific = qs.specificOf(sec.title, {});
+      if (specific && norm(specific) !== norm(sec.title) &&
+        sec.topics.every((t) => norm(t.title).includes(norm(specific)))) {
+        sec.title = specific.replace(/^[a-z]/, (c) => c.toUpperCase());
+      }
+    });
     return { covers, sections: sections.filter((s) => s.topics.length) };
   }
 
+  // Generic aspect/organizing words never link two otherwise unrelated slide titles into one section.
+  const ASPECT_LINK_STOP = new Set(('clinical signs etiology pathogenesis pathology diagnostic diagnostics imaging ' +
+    'therapy treatment management prevention control prognosis complications supportive disease lesions overview ' +
+    'review summary features differential').split(' '));
+
   /** Content words without a plural "s", so "Impellers" and "Impeller" match. */
-  const stems = (title) => contentWords(title).map((w) => w.replace(/(?<=[a-z]{3})s$/, ''));
+  const stems = (title) => contentWords(title).map((w) => w.replace(/(?<=[a-z]{3})s$/, '')).filter((w) => !ASPECT_LINK_STOP.has(w) && !ASPECT_LINK_STOP.has(`${w}s`));
 
   /**
    * Words that sit in so many slide titles of the deck that sharing one says nothing ("block" in a deck on

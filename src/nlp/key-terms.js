@@ -16,8 +16,9 @@
 
   // Openers that make a phrase a remark about the text rather than a concept ("like factors", "next theorem").
   const FILLER_LEAD_RE =
-    /^(?:like|such|many|several|next|previous|same|different|certain|various|given|following|important|useful|desirable|simple|basic|new|old|good|main|common|general|special|particular|whole|entire|own|real|only|just|even|still|also|much|more|most|less|least|two|three|four|five|six|both|each|every|another|other|whenever|wherever|however|therefore|thus|hence|note|recall|consider|suppose|let)\b/i;
-  const FILLER_TAIL_RE = /\b(?:word|words|quality|way|ways|thing|things|case|cases|page|pages|times|belongs|part|parts|kind|kinds|sense|fact|idea|use|uses|look|example|examples)$/i;
+    /^(?:like|such|many|several|next|previous|same|different|certain|various|given|following|important|useful|desirable|simple|basic|new|old|good|main|common|general|special|particular|whole|entire|own|real|only|just|even|still|also|much|more|most|less|least|two|three|four|five|six|both|each|every|another|other|whenever|wherever|however|therefore|thus|hence|note|recall|consider|suppose|let|considerable|practical|great|significant|major|minor|further|additional)\b/i;
+  const FILLER_TAIL_RE = /\b(?:word|words|quality|way|ways|thing|things|case|cases|page|pages|times|belongs|part|parts|kind|kinds|sense|fact|idea|use|uses|look|example|examples|interest|importance|significance|attention|concern|respect|utility)$/i;
+  const OPINION_PHRASE_RE = /^(?:considerable|great|significant|major|minor|practical|special|particular|general|further)\s+(?:[a-z]+\s+){0,2}(?:interest|importance|significance|concern|attention|value|use|utility)\b/i;
   const NAMED_RESULT_RE = /\b(?:Theorem|Rule|Law|Test|Formula|Principle|Lemma|Method|Technique|Property|Identity|Inequality|Criterion|Algorithm)$/i;
   const HEAD_LABEL_RE = /^(?:REMARK|NOTE|Proof|Solution|Example|Exploration|Theorem|THEOREM|Definition|Figure|Table)\b/;
 
@@ -26,17 +27,33 @@
   /** "Domain of R" -> "Domain": a trailing "of <variable>" is notation, not part of the concept's name. */
   const concept = (t) => tidy(t).replace(/\s+of\s+(?:\$[^$]*\$|[A-Za-z](?:_\w+)?|\S{1,3})$/i, '');
 
+  /** Rejoin bold runs broken across hyphens, spaces or lowercase line wraps before term extraction. */
+  function joinWrappedBold(text) {
+    return String(text || '')
+      .replace(/([A-Za-z])-\*\*\s+\*\*(?=[a-z])/g, '$1')
+      .replace(/\*\*-\*\*/g, '-')
+      .replace(/\*\*([ \t]+)\*\*/g, '$1')
+      .replace(/\*\*[ \t]*\n[ \t]*\*\*(?=[a-z])/g, ' ');
+  }
+
+  // Prepositional/adverbial openers make a phrase a modifier, not a concept ("By different names", "In the set state").
+  const PREP_OPEN_RE =
+    /^(?:from|at|on|in|into|to|of|for|by|with|as|and|or|under|over|through|between|during|within|without|about|after|before|since|until)\s+(?!vitro\b|vivo\b|situ\b|utero\b)/i;
+  // Table/figure captions and meta/lab requirement titles are structural labels, never concepts.
+  const CAPTION_META_RE =
+    /\b(?:truth\s+)?tables?\s+(?:for|of)\b|^(?:figure|fig\.?|table|chart|diagram|graph)\s+(?:for|of|\d)\b|\b(?:lab|course|class|exam|syllabus|lecture)\s+(?:requirements?|notes?|schedule|rules?|attire)\b/i;
+
   /** Inline bold terms of running text; whole-line bold is a heading and never a term. */
   function boldTerms(text) {
     const out = [];
-    for (const line of String(text || '').split(/\n+/)) {
+    for (const line of joinWrappedBold(text).split(/\n+/)) {
       const t = line.trim();
       if (/^\*\*[^*]+\*\*$/.test(t)) continue;
       for (const m of t.matchAll(/\*\*([^*$]{3,48})\*\*/g)) {
         const term = tidy(m[1]);
         if (m.index === 0 && HEAD_LABEL_RE.test(term)) continue;
         if (/^[A-Z\d\s.]+$/.test(term) || term.split(/\s+/).length > 5) continue; // "THEOREM 1.1", run-in headings
-        if (/^(?:from|at|on|in|to|of|for|by|with|as|and|or)\b/i.test(term)) continue; // "from the right": emphasis, not a term
+        if (PREP_OPEN_RE.test(term) || CAPTION_META_RE.test(term)) continue;
         out.push(term);
       }
     }
@@ -62,7 +79,7 @@
     const t = tidy(raw).replace(/\$[^$]*\$/g, (m) => m.slice(1, -1));
     if (t.length < 3 || t.length > 48) return false;
     const words = t.split(/\s+/);
-    if (words.length > MAX_TERM_WORDS || FURNITURE_RE.test(t)) return false;
+    if (words.length > MAX_TERM_WORDS || FURNITURE_RE.test(t) || PREP_OPEN_RE.test(t) || CAPTION_META_RE.test(t) || OPINION_PHRASE_RE.test(t)) return false;
     if (/^[-‐‑]|[-‐‑]$|[a-z][-‐‑]\s|[_/\\{}[\]<>=;#@|]|\(\)/.test(t)) return false;
     if (!words.every((w, i) => /^[A-Za-z][A-Za-z'’.-]*$/.test(w) || (i > 0 && /^\d{1,2}[a-z]?$/.test(w)))) return false;
     if (words.some((w) => /[a-z][A-Z]/.test(w))) return false; // camelCase identifier

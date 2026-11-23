@@ -42,12 +42,27 @@
   // Shorthand "a = b" notes starting lower case, or instructional/dosing contraindications that are not standalone definitions.
   const NON_DEF_NOTE_RE = /^(?:do\s+not|never|always|avoid|keep|use|give|consider|these|those|this|they|it)\b|\b(?:contraindicated|advisable|injections?|series\s+of|intranasally|weeks?\s+apart|twice\s+daily|q\d+hrs?|\d+\s*(?:cc|ml|mg)\b)\b/i;
   const ROUTE_TERM_RE = /^(?:live|killed(?:\s+\w+)*|intranasal|intramuscular|subcutaneous|oral)$/i;
+  const MODIFIER_FRAG_RE = /^(?:very|extremely|quite|fairly|rather|thin|thick|porous|large|small|long|short|wide|narrow|hard|soft|acute|chronic|outer|inner)\b/i;
+  const GENERIC_GROUP_HEAD_RE = /^(?:weight\s+distribution|clinical\s+signs|treatment|therapy|diagnosis|prognosis|etiology|pathogenesis|complications|prevention|control|anatomy|physiology|structure|function|overview|summary)$/i;
+  const VERB_LEAD_VALUE_RE = /^(?:can|may|might|must|should|will|could|is|are|was|were|has|have|causes?|occurs?|presents?|requires?|results?)\b/i;
 
   const tidy = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const splitSubO = (s) => tidy(s).replace(/^\s*o\s+(?=[a-zA-Z])/, '').replace(/\s+o\s+(?=[a-zA-Z])/g, '; ');
+  const joinLeadAndItems = (head, items) => {
+    const cleanHead = tidy(head);
+    const cleanedItems = items.map(splitSubO);
+    if (/(?:\s+(?:to|in|by|of|with|for|as))\s*(?:…|\.{2,})+[:.]*$/i.test(cleanHead)) {
+      const lead = cleanHead.replace(/\s*(?:…|\.{2,})+[:.]*$/, '');
+      const first = cleanedItems[0] || '';
+      const lowerFirst = /^[A-Z][a-z]/.test(first) ? first[0].toLowerCase() + first.slice(1) : first;
+      return `${lead} ${joinItems([lowerFirst, ...cleanedItems.slice(1)])}`;
+    }
+    return `${cleanHead.replace(/(?:\s*(?:…|\.{2,})+[:.]*|:\s*)$/, '')}: ${joinItems(cleanedItems)}`;
+  };
   // "Infrequently progressive and fatal:" leads into the lines after it: no "; " after its colon.
-  const joinItems = (items) => items.map((x, i) => (i < items.length - 1 && !/[:;.!?]$/.test(x) ? `${x};` : x)).join(' ');
+  const joinItems = (items) => items.map((x, i) => (i < items.length - 1 && !/[:;.!?]$/.test(x) ? `${x};` : x)).join(' ').replace(/\s*(?:…|\.{2,})+\s+(?=[A-Z])/g, ' ');
   const wordCount = (s) => tidy(s).split(/\s+/).filter(Boolean).length;
-  const bulletList = (items) => items.map((x) => `• ${x}`).join('\n');
+  const bulletList = (items) => items.map((x) => (/^\s*-\s/.test(x) ? x : `• ${x}`)).join('\n');
   const entityOf = (title) => subjects().entityOf(title);
   const sameText = (a, b) => tidy(a).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === tidy(b).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const hasLetters = (s) => /[A-Za-z]{2}/.test(s);
@@ -76,6 +91,25 @@
     }
     return '';
   }
+
+  /** Immediate generic aspect heading above a bullet ("Adverse Effects"), for anchoring sub-labels when slide title names another aspect. */
+  function aspectParent(slide, text) {
+    const nodes = slide.outline || [];
+    const at = nodes.findIndex((n) => n.text === text);
+    if (at <= 0) return '';
+    const { LABEL_RE, needsEntity, isLabelHead } = shapes();
+    let want = nodes[at].level;
+    for (let i = at - 1; i >= 0; i--) {
+      const parent = nodes[i];
+      if (parent.column != null && nodes[at].column != null && parent.column !== nodes[at].column) continue;
+      if (parent.level >= want) continue;
+      want = parent.level;
+      const labelled = parent.text.match(LABEL_RE);
+      const raw = tidy(labelled ? labelled[1] : parent.text).replace(/:$/, '');
+      if (raw && needsEntity(raw) && isLabelHead(raw) && wordCount(raw) <= MAX_PARENT_NAME_WORDS) return raw;
+    }
+    return '';
+  }
   const MAX_PARENT_NAME_WORDS = 5;
 
   function labelCards(slide, ctx, gates) {
@@ -94,7 +128,9 @@
       if (!m || !(hasLetters(m[2]) || /\d/.test(m[2]))) continue;
       const label = tidy(m[1]);
       // "Inflammation of the grey matter encephalitis: Inflammation of ...": the next column's label ends the value.
-      const value = tidy(m[2]).replace(/\s+[A-Za-z-]+:\s.*$/, '');
+      const baseValue = tidy(m[2]).replace(/\s+[A-Za-z-]+:\s.*$/, '');
+      const childGroup = EQUALS_RE.test(bullet) ? (slide.groups || []).find((g) => g.head === bullet && g.items && g.items.length) : null;
+      const value = childGroup && MODIFIER_FRAG_RE.test(baseValue) ? `${baseValue}; ${joinItems(childGroup.items)}` : baseValue;
       const numberedKind = NUMBERED_KIND_RE.test(label);
       if ((!numberedKind && stemNoise().isLabelTerm(label)) || /^(?:https?|www)$/i.test(label) || CAPTION_RE.test(label) || CAPTION_NOTE_RE.test(value)) continue;
       // ("Streptococcus pneumonia Klebsiella spp: Guarded prognosis": two names of a list read across its columns,
@@ -106,14 +142,20 @@
       if (/^[a-z][a-z-]+$/.test(value)) continue;
       // A lower-case shorthand "increased time in the GI = increased absorption" is an internal note, not a standalone label.
       if (/^[a-z]/.test(label) && wordCount(label) >= 3 && EQUALS_RE.test(bullet)) continue;
-      if (needsEntity(label) || ROUTE_TERM_RE.test(label) || definingWords(value) < MIN_DEFINING_WORDS) {
+      const needsContext = needsEntity(label) || ROUTE_TERM_RE.test(label) || definingWords(value) < MIN_DEFINING_WORDS ||
+        (ctx.caseLabels && ctx.caseLabels.has(bullet)) ||
+        (!ctx.entity && ctx.fallbackSubject && VERB_LEAD_VALUE_RE.test(value));
+      if (needsContext) {
         // The line belongs to what its outline parent names ("Treatment: ..." under "Purpura hemorrhagica: ...")
         // and keeps what a lead-in said of it ("KNOW TOXIC DOSES!" over "Goats: 4-5 mg/kg").
-        const owner = parentName(slide, bullet) || ctx.entity;
+        const baseOwner = parentName(slide, bullet) || ctx.entity || (VERB_LEAD_VALUE_RE.test(value) ? ctx.fallbackSubject : '');
+        const subAspect = baseOwner === ctx.entity && slide.aspect ? aspectParent(slide, bullet) : '';
+        const owner = subAspect && ctx.subject && !sameText(subAspect, slide.aspect) ? `${ctx.subject} (${subAspect})` : baseOwner;
         const qualifier = slide.qualifiers && slide.qualifiers.get ? slide.qualifiers.get(bullet) : '';
         const named = qualifier ? `${owner} (${qualifier})` : owner;
-        if (owner) out.push({ front: `${named} — ${label}`, back: value, category: 'Slide Fact', kind: 'concept', subject: owner === ctx.entity ? ctx.subject : owner });
-      } else if ((numberedKind || (gates.isValidTerm(label) && quality().goodFront(label))) && value.length >= 10 && !/!\s*$/.test(value) && !NON_DEF_NOTE_RE.test(value)) {
+        if (owner) out.push({ front: `${named} — ${label}`, back: value, category: 'Slide Fact', kind: 'concept', subject: baseOwner === ctx.entity ? ctx.subject : owner });
+      } else if ((numberedKind || (gates.isValidTerm(label) && quality().goodFront(label))) && value.length >= 10 && !/!\s*$/.test(value) && !NON_DEF_NOTE_RE.test(value) &&
+        !(EQUALS_RE.test(bullet) && !childGroup && MODIFIER_FRAG_RE.test(value) && wordCount(value) <= 5 && !/\b(?:a|an|the|one)\b/i.test(value))) {
         out.push({ front: label, back: value, category: 'Slide Term', kind: 'concept', subject: label });
       }
     }
@@ -176,33 +218,54 @@
       // ("Anesthesia" over "Regional intravenous anesthesia" is still an aspect and its answer, shown with the
       // lines under it.)
       if (items.length === 1 && !needsEntity(head) && groups.some((g, k) => k !== index && g.head === items[0] && g.items.length > 1)) return;
-      if (!entity && wordCount(head) < 2) return;
+      if (!entity && (wordCount(head) < 2 || GENERIC_GROUP_HEAD_RE.test(head))) return;
       // Children that head lines of their own are shown with those lines ("Small Animals: 1° renal ..."), so a
       // card never keeps only the sub-headings; children without lines of their own are shown as they are.
+      const toFold = [];
+      const expandChild = (headItem, fromIdx) => {
+        const subAt = groups.findIndex((g, m) => m > fromIdx && !folded.has(m) && !toFold.includes(m) && g.head === headItem);
+        if (subAt < 0 || !usable(subAt)) return splitSubO(headItem);
+        toFold.push(subAt);
+        const nested = groups[subAt].items.map((sub) => expandChild(sub, subAt));
+        return joinLeadAndItems(headItem, nested);
+      };
       const children = items.map((item) => groups.findIndex((g, k) => k > index && !folded.has(k) && g.head === item));
       const usable = (k) => k >= 0 && goodItems(groups[k].head, groups[k].items) && groups[k].items.length <= MAX_FOLDED_ITEMS;
       const heads = children.filter((k) => k >= 0);
       const small = heads.length > 0 && heads.every(usable);
-      const twoLevels = small
-        ? items.map((item, i) => (children[i] >= 0 ? `${item.replace(/:$/, '')}: ${joinItems(groups[children[i]].items)}` : item))
-        : [];
+      const twoLevels = small ? items.map((item) => expandChild(item, index)) : [];
       const lone = items.length === 1 && needsEntity(head);
       const fold = small && (items.length >= 2 || lone) && twoLevels.join(' ').length <= MAX_FOLDED_CHARS;
-      if (fold) children.forEach((k) => folded.add(k));
-      const shown = fold ? twoLevels : items;
+      if (fold) toFold.forEach((k) => folded.add(k));
+      else twoLevels.length = 0;
+      const baseShown = fold ? twoLevels : items;
+      // Parallel "Species: value" items inside a generic group already emit individual label cards ("Epsiprantel — Dogs"):
+      // omit them from the container card so the exact same species/targets are never duplicated.
+      const nonCase = !fold && ctx.caseLabels && items.some((it) => ctx.caseLabels.has(it))
+        ? baseShown.filter((it) => !ctx.caseLabels.has(it))
+        : baseShown;
+      if (!nonCase.length) return;
+      const shown = nonCase.flatMap((x) => {
+        const s = tidy(x).replace(/^\s*o\s+(?=[a-zA-Z])/, '').replace(/\s*(?:…|\.{2,})+\s+(?=[A-Z])/g, ' ');
+        if (!/\s+o\s+(?=[a-zA-Z])/.test(s)) return [s];
+        const parts = s.split(/\s+o\s+(?=[a-zA-Z])/);
+        return [parts[0].trim().replace(/^[•·▪◦‣]\s*/, ''), ...parts.slice(1).map((p) => `  - ${p.trim()}`)];
+      });
+      if (ctx.emittedGroupItems) nonCase.forEach((it) => ctx.emittedGroupItems.add(it));
       // Lines a lead-in qualified ("KNOW TOXIC DOSES!") keep that word on the card that lists them.
       const quals = new Set(items.map((x) => (slide.qualifiers && slide.qualifiers.get ? slide.qualifiers.get(x) : '') || ''));
       const qualified = quals.size === 1 && [...quals][0] ? `${head} (${[...quals][0]})` : head;
-      const named = !entity || sameText(head, entity) ? qualified : `${entity} — ${qualified}`;
+      const anchor = !entity && ctx.fallbackSubject && shown.some((x) => VERB_LEAD_VALUE_RE.test(x)) ? ctx.fallbackSubject : entity;
+      const named = !anchor || sameText(head, anchor) ? qualified : `${anchor} — ${qualified}`;
       // "Types of hosts" over two bullets asks for a count: "What are the 2 types of hosts?"
       const counted = `What are the ${items.length} ${head[0].toLowerCase()}${head.slice(1)}?`;
       const asksCount = LIST_TITLE_RE.test(head) && items.length >= 2;
       out.push({
-        front: asksCount ? (entity ? `${entity}: ${counted}` : counted) : named,
-        back: shown.length === 1 ? shown[0] : bulletList(shown),
+        front: asksCount ? (anchor ? `${anchor}: ${counted}` : counted) : named,
+        back: shown.length === 1 ? shown[0].replace(/^  - /, '') : bulletList(shown),
         category: 'Slide Fact',
         kind: shown.length === 1 ? 'concept' : 'overview',
-        subject: ctx.subject || (needsEntity(head) ? '' : head),
+        subject: (!entity && anchor ? anchor : ctx.subject) || (needsEntity(head) ? '' : head),
       });
     });
     return out;
@@ -226,7 +289,10 @@
   /** Last resort for a plain slide: its title asks, its bullets answer. `proseRatio` comes from slide-model. */
   function listCard(slide, entity, proseRatio) {
     const { CAPTION_RE, GLUED_WORDS_RE, MAX_ITEMS, MAX_ITEM_CHARS, isDebris } = shapes();
-    const isPoint = (b) => proseRatio(b) >= 0.4 && wordCount(b) >= 2 && !CLOCK_RE.test(b) && b.length <= MAX_ITEM_CHARS &&
+    const hasMultiWordPoint = slide.bullets.some((b) => wordCount(b) >= 2 && proseRatio(b) >= 0.4 && !CAPTION_RE.test(b) && !isDebris(b));
+    const singleItem = (b) => wordCount(b) === 1 && hasMultiWordPoint && /^[A-Za-z][A-Za-z-]{5,}$/.test(tidy(b)) &&
+      !/^(?:Summary|Overview|Notes?|Examples?|Etc|True|False|Yes|No|None)$/i.test(tidy(b));
+    const isPoint = (b) => proseRatio(b) >= 0.4 && (wordCount(b) >= 2 || singleItem(b)) && !CLOCK_RE.test(b) && b.length <= MAX_ITEM_CHARS &&
       !CAPTION_RE.test(b) && !isDebris(b);
     // One run-together line marks the slide as overwritten by recognised handwriting: its list is not trusted.
     if (slide.bullets.some((b) => GLUED_WORDS_RE.test(b))) return [];
@@ -288,11 +354,19 @@
       const pairs = g.items.filter((it) => shapes().LABEL_RE.test(it));
       if (pairs.length >= 2) pairs.forEach((it) => caseLabels.add(it));
     }
-    const ctx = { entity, subject: subject || entity, grouped, caseLabels };
+    const ctx = {
+      entity,
+      subject: subject || entity,
+      grouped,
+      caseLabels,
+      emittedGroupItems: new Set(),
+      fallbackSubject: slide.fallbackSubject || '',
+    };
     const tables = dep('tableCards', './table-cards.js');
+    const groupedCards = slide.kind === 'table' ? [] : groupCards(withFlat, ctx);
     const cards = slide.kind === 'table'
       ? tables.rowCards(slide.table, { subject: ctx.subject, ambiguous: gates.ambiguous })
-      : [...stepsCard(slide, ctx), ...labelCards(slide, ctx, gates), ...dashAndArrowCards(slide, ctx, gates), ...groupCards(withFlat, ctx)];
+      : [...stepsCard(slide, ctx), ...labelCards(slide, ctx, gates), ...dashAndArrowCards(slide, ctx, gates), ...groupedCards];
     return cards.filter((c) => quality().goodBack(c.back, c.front));
   }
 

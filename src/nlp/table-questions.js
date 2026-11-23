@@ -30,7 +30,7 @@
   const LENGTH_TELL_RATIO = 1.5; // with LENGTH_TELL_CHARS: how much longer than the answer a wrong option may be
   const LENGTH_TELL_CHARS = 10;
   // A column of remarks holds no values to choose between.
-  const REMARKS_COLUMN_RE = /^(?:notes?|comments?|remarks?|other|misc\.?|details?|description)$/i;
+  const REMARKS_COLUMN_RE = /^(?:notes?|comments?|remarks?|other|misc\.?|details?|description|instances?)$|^examples?\b/i;
   // "Assay target Notes": a lower-case word then a capitalised one inside a header cell is two headers read as one.
   const GLUED_HEADER_RE = /\b[a-z][a-z.]*\s+[A-Z][a-z]/;
   // Method/assay/stage rows ("Serology", "IDEXX Snap") depend on the table's subject when asked outside the slide.
@@ -47,8 +47,15 @@
     return [...items(value)].some((w) => ic.has(w));
   }
 
+  const containsWhole = (hay, needle) => {
+    const a = norm(hay);
+    const b = norm(needle);
+    if (!a || !b) return false;
+    return new RegExp(`(^|\\s)${b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(a);
+  };
+
   function overlaps(a, b) {
-    if (norm(a) === norm(b) || norm(a).includes(norm(b)) || norm(b).includes(norm(a))) return true;
+    if (norm(a) === norm(b) || containsWhole(a, b) || containsWhole(b, a)) return true;
     const ia = items(a);
     return [...items(b)].some((w) => ia.has(w));
   }
@@ -121,14 +128,15 @@
       for (const card of list) {
         const answer = String(card.back || '').trim();
         const question = stemFor(card);
-        if (!question || !answer || answer.length > MAX_OPTION_CHARS) continue;
+        if (!question || !answer || answer.length > MAX_OPTION_CHARS || /;\s*$/.test(answer)) continue;
         const own = card.table.row;
         // The other rows of the table (each card carries its own copy of its row: they are told apart by name).
         const rows = [...(rowsOf.get(card.table.key) || new Map()).values()].filter((r) => norm(r[0]) !== norm(own[0]));
         const value = bare(own[0]);
         const sameRowKind = classSafe([own[0], ...rows.map((r) => r[0])]);
-        // The stem's value must pick out one row: printed in another row's first column too, either row could be meant.
-        if (rows.some((r) => overlaps(bare(r[0]), value))) continue;
+        // The stem's value must pick out one row: printed in another row's first column too, either row could be meant,
+        // and an answer that repeats the row identifier itself gives away the stem.
+        if (overlaps(answer, value) || rows.some((r) => overlaps(bare(r[0]), value))) continue;
         // No option may come from a row that also holds the stem's value in any of its cells ("pigs/cattle" as
         // incidental hosts of another serovar), or whose own name could include it ("ruminants" beside "pigs/cattle").
         // (A cell holds the value when it is the value or lists it as an item; a remark that mentions it in passing

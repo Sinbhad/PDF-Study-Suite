@@ -132,6 +132,78 @@ function checkTables() {
   const plainSlide = { pageNumber: 4, width: 960, height: 540, lines: [
     cell('Plain Slide', 60, 40, { fontSize: 36, isBold: true }), cell('• First point about hosts', 60, 140), cell('• Second point about stages', 60, 190)] };
   check('a plain bullet slide has no table', !(S.slideExtractor.extractSlidePage(plainSlide).tables || []).length);
+
+  // Strip stray leading bullet markers (both spaced and unspaced) inside slide table cells
+  const bulletTbl = { pageNumber: 5, width: 960, height: 540, lines: [
+    cell('Host Summary', 60, 40, { fontSize: 36, isBold: true }),
+    cell('Primary', 350, 120, { fontSize: 18 }), cell('Secondary', 480, 120, { fontSize: 18 }), cell('•Serovars', 620, 120, { fontSize: 18, hasBullet: true }),
+    cell('dogs', 350, 175, { fontSize: 18 }), cell('humans', 480, 175, { fontSize: 18 }), cell('• Alpha', 620, 175, { fontSize: 18, hasBullet: true }),
+    cell('cats', 350, 225, { fontSize: 18 }), cell('rodents', 480, 225, { fontSize: 18 }), cell('• Beta', 620, 225, { fontSize: 18, hasBullet: true }),
+  ] };
+  const bt = (S.slideExtractor.extractSlidePage(bulletTbl).tables || [])[0];
+  check('slide table strips stray leading bullet markers from headers and cells',
+    bt && bt.header[2] === 'Serovars' && bt.rows[0][2] === 'Alpha' && bt.rows[1][2] === 'Beta', JSON.stringify(bt));
+
+  // Book table trims left-margin caption outliers and wraps col-2 continuations; expands S R Q | Q' and drops overhanging gate pin
+  const marginTbl = [
+    L('Level Impact', 344, { fontSize: 9, segments: [{ text: 'Level', x0: 306, x1: 329 }, { text: 'Impact', x0: 403, x1: 427 }] }),
+    L('8 Major fail', 362, { fontSize: 9.5, segments: [{ text: '8', x0: 315, x1: 320 }, { text: 'Major fail', x0: 343, x1: 420 }] }),
+    L('7 Severe damage', 381, { fontSize: 9.5, segments: [{ text: '7', x0: 315, x1: 320 }, { text: 'Severe damage', x0: 343, x1: 448 }] }),
+    L('caption text 6 Considerable', 400, { fontSize: 9.5, segments: [{ text: 'caption text', x0: 45, x1: 110 }, { text: '6', x0: 315, x1: 320 }, { text: 'Considerable', x0: 343, x1: 459 }] }),
+    L('more caption damage occurs', 410, { fontSize: 9.5, segments: [{ text: 'more caption', x0: 45, x1: 111 }, { text: 'damage occurs', x0: 343, x1: 438 }] }),
+    L('Side note left', 420, { fontSize: 8, x0: 45, x1: 134 }),
+    L('end caption 4.5 Minor harm', 430, { fontSize: 9.5, segments: [{ text: 'end caption', x0: 45, x1: 123 }, { text: '4.5', x0: 312, x1: 324 }, { text: 'Minor harm', x0: 343, x1: 465 }] }),
+  ];
+  const mt = S.tableGrid.fromSegments(marginTbl, 236)[0];
+  check('tableGrid trims far-left caption outliers and keeps wrapped continuation rows 6 and 4.5',
+    mt && mt.rows.length === 4 && mt.rows[2][0] === '6' && mt.rows[2][1] === 'Considerable damage occurs' && mt.rows[3][0] === '4.5',
+    JSON.stringify(mt));
+
+  const logicPg = [
+    L('OR NOT', 547, { fontSize: 8.5, column: 5, x0: 263, x1: 368, segments: [{ text: 'OR', x0: 263, x1: 276 }, { text: 'NOT', x0: 351, x1: 368 }] }),
+    L('X Y', 567, { fontSize: 8.5, column: 6, isMargin: true, x0: 224, x1: 249, segments: [{ text: 'X', x0: 224, x1: 230 }, { text: 'Y', x0: 244, x1: 249 }] }),
+    L("Z = X + Y X Z = X'", 567, { fontSize: 8.5, column: 5, x0: 269, x1: 382, segments: [{ text: 'Z = X + Y', x0: 269, x1: 311 }, { text: 'X', x0: 332, x1: 337 }, { text: "Z = X'", x0: 357, x1: 382 }] }),
+    L('0 0', 588, { fontSize: 9, column: 6, isMargin: true, x0: 224, x1: 248, segments: [{ text: '0', x0: 224, x1: 229 }, { text: '0', x0: 244, x1: 248 }] }),
+    L('0 0 1', 588, { fontSize: 9, column: 5, x0: 269, x1: 361, segments: [{ text: '0', x0: 269, x1: 273 }, { text: '0', x0: 332, x1: 336 }, { text: '1', x0: 357, x1: 361 }] }),
+    L('0 1', 599, { fontSize: 9, column: 6, isMargin: true, x0: 224, x1: 248, segments: [{ text: '0', x0: 224, x1: 229 }, { text: '1', x0: 244, x1: 248 }] }),
+    L('1 1 0', 599, { fontSize: 9, column: 5, x0: 269, x1: 361, segments: [{ text: '1', x0: 269, x1: 273 }, { text: '1', x0: 332, x1: 336 }, { text: '0', x0: 357, x1: 361 }] }),
+    L('1 0', 611, { fontSize: 9, column: 6, isMargin: true, x0: 224, x1: 248, segments: [{ text: '1', x0: 224, x1: 229 }, { text: '0', x0: 244, x1: 248 }] }),
+    L('1', 611, { fontSize: 9, column: 5, x0: 269, x1: 273 }),
+    L('1 1', 622, { fontSize: 9, column: 6, isMargin: true, x0: 224, x1: 248, kind: 'folio', segments: [{ text: '1', x0: 224, x1: 229 }, { text: '1', x0: 244, x1: 248 }] }),
+    L('1', 622, { fontSize: 9, column: 5, x0: 269, x1: 273, kind: 'folio' }),
+  ];
+  const lts = S.tableGrid.fromPageLines(logicPg, 56);
+  check('fromPageLines coalesces isMargin input cols and splits side-by-side OR and NOT truth tables',
+    lts.length === 2 && lts.some((t) => t.header.join('|') === 'X|Y|Z = X + Y' && t.rows.length === 4) &&
+    lts.some((t) => t.header[1] === "Z = X'" && t.rows.length === 2), JSON.stringify(lts));
+
+  const codeTbl = [
+    L('Gate', 103, { fontSize: 8.5, column: 3, x0: 143, x1: 185 }), L('Instance', 103, { fontSize: 8.5, column: 4, x0: 252, x1: 310 }),
+    L('and', 123, { fontSize: 9, column: 3, x0: 143, x1: 159, isCode: true, kind: 'code' }), L('and (F, X, Y);', 123, { fontSize: 9, column: 4, x0: 252, x1: 326, isCode: true, kind: 'code' }),
+    L('or', 133, { fontSize: 9, column: 3, x0: 143, x1: 154, isCode: true, kind: 'code' }), L('or (F, X, Y);', 133, { fontSize: 9, column: 4, x0: 252, x1: 321, isCode: true, kind: 'code' }),
+  ];
+  const ct2 = S.tableGrid.fromPageLines(codeTbl, 62);
+  check('fromPageLines coalesces cross-column isCode syntax tables (Verilog/VHDL)',
+    ct2.length === 1 && ct2[0].header.join('|') === 'Gate|Instance' && ct2[0].rows.length === 2, JSON.stringify(ct2));
+
+  const srq = [
+    L("S R Q Q'", 492, { fontSize: 8, column: 4, x0: 292, x1: 339 }),
+    L('1 0 1 0', 510, { fontSize: 8, column: 4, x0: 292, x1: 337, segments: [{ text: '1 0', x0: 292, x1: 307 }, { text: '1 0', x0: 321, x1: 337 }] }),
+    L('0 0 1 0', 522, { fontSize: 8, column: 4, x0: 292, x1: 337, segments: [{ text: '0 0', x0: 292, x1: 307 }, { text: '1 0', x0: 321, x1: 337 }] }),
+  ];
+  const stbl = S.tableGrid.fromPageLines(srq, 218)[0];
+  check("packed state-table headers expand cleanly into S | R | Q | Q'",
+    stbl && stbl.header.join('|') === "S|R|Q|Q'" && stbl.rows[0].join('|') === '1|0|1|0', JSON.stringify(stbl));
+
+  const pinTbl = [
+    L('C S R', 488, { fontSize: 8, column: 5, x0: 308, x1: 336 }), L('Next state', 488, { fontSize: 8, column: 6, x0: 348, x1: 400 }),
+    L('Q 0 X X', 508, { fontSize: 8, column: 5, x0: 290, x1: 335, segments: [{ text: 'Q', x0: 290, x1: 297 }, { text: '0 X X', x0: 308, x1: 335 }] }),
+    L('No change', 508, { fontSize: 8, column: 6, x0: 348, x1: 385 }),
+    L('1 0 0', 519, { fontSize: 8, column: 5, x0: 308, x1: 335 }), L('Set state', 519, { fontSize: 8, column: 6, x0: 348, x1: 385 }),
+  ];
+  const pt = S.tableGrid.fromPageLines(pinTbl, 220)[0];
+  check("isolated gate label 'Q' left of col 0 is trimmed so row 1 is '0 X X'",
+    pt && pt.rows[0][0] === '0 X X' && !/^Q\b/.test(pt.rows[0][0]), JSON.stringify(pt));
 }
 
 function checkSlideColumns() {
@@ -169,6 +241,14 @@ function checkGlyphsAndMath() {
   const plain = ['A straight-'];
   S.scopeLines.pushProseLine(plain, 'forward case.');
   check('hyphen break inside a compound keeps its hyphen; a plain wrap is mended', out[0] === 'The study of cause-and-effect links is old.' && plain[0] === 'A straightforward case.', `${out[0]} / ${plain[0]}`);
+  const us = (t) => S.didacticBlocks.unwrapProseSafe(t, S.mathProse);
+  const p1 = 'equation $3x + y = 7.$ Like many equations, this $6$';
+  const lim = '$2.f(x)$ increases or decreases without bound as $x$ approaches $c.$';
+  const cur = 'less than $128 (or at least $128), plus $\\text{Let}x$';
+  const rng = 'costs $12.80–$15.00 and $1 + 2 = 3$ holds';
+  check('unwrapProseSafe masks currency without breaking digit-led math spans',
+    us(p1) === p1 && us(lim) === lim && us(cur) === 'less than $128 (or at least $128), plus Let $x$' && us(rng) === rng,
+    `${us(p1)} | ${us(lim)} | ${us(cur)}`);
 }
 
 /** Slide layouts the outline once misread (synthetic slides, made-up subject: pumps). */
@@ -296,6 +376,76 @@ function checkSlideLayouts() {
   const ss = S.slideExtractor.extractSlidePage(shortStep);
   check('wrapped short ending line does not glue onto next capitalized step at list spacing',
     ss.bullets.join('|') === 'Saw across from axial to abaxial|Trim middle segment next', JSON.stringify(ss.bullets));
+
+  // Band sub-columns keep side-by-side caption boxes ordered vertically within each label instead of interleaving
+  const subDiag = { pageNumber: 20, width: 792, height: 612, lines: [
+    L('Disk Anatomy', 40, { fontSize: 36, isBold: true, x0: 20, x1: 350 }),
+    L('Annulus', 195, { fontSize: 12, x0: 711, x1: 752, column: 2, kind: 'caption' }),
+    L('Nucleus', 203, { fontSize: 12, x0: 516, x1: 557, column: 2, kind: 'caption' }),
+    L('fibrosis', 209, { fontSize: 12, x0: 713, x1: 750, column: 2, kind: 'caption' }),
+    L('pulposus', 217, { fontSize: 12, x0: 513, x1: 560, column: 2, kind: 'caption' }),
+    L('Cross section view after removal.', 283, { fontSize: 12, x0: 400, x1: 770, column: 2, kind: 'caption' }),
+  ] };
+  const sd = S.slideExtractor.extractSlidePage(subDiag);
+  check('overlapping sub-column caption pairs stay un-interleaved and join vertically',
+    sd.bullets.includes('Nucleus pulposus') && sd.bullets.includes('Annulus fibrosis'), JSON.stringify(sd.bullets));
+
+  // Centered super-heading above split columns stays in reading order before col 0 and col 1
+  const supHead = { pageNumber: 21, width: 960, height: 540, lines: [
+    L('Groups', 20, { fontSize: 40, isBold: true, x0: 50, x1: 300 }),
+    L('Kingdoms', 114, { fontSize: 24, isBold: true, x0: 416, x1: 540 }),
+    L('Plant', 176, { fontSize: 24, isBold: true, x0: 150, x1: 230 }),
+    L('Animal', 176, { fontSize: 24, isBold: true, x0: 680, x1: 770 }),
+    L('Moss', 240, { fontSize: 24, x0: 150, x1: 220 }),
+    L('Chordata', 240, { fontSize: 24, x0: 680, x1: 780 }),
+  ] };
+  const sh = S.slideExtractor.extractSlidePage(supHead);
+  check('centered spanning header above two stacked columns stays ordered before both columns',
+    sh.bullets[0] === 'Kingdoms' && sh.nestedBullets.find((b) => b.text === 'Plant').column === 0 &&
+    sh.nestedBullets.find((b) => b.text === 'Animal').column === 1, JSON.stringify(sh.nestedBullets));
+
+  // Mixed-size callout beside numbered diagram steps splits into clean blocks without mid-sentence interleaving
+  const stepPg = (pgNum, extraLines = []) => ({ pageNumber: pgNum, width: 792, height: 612, lines: [
+    L('Cycle Trace', 83, { fontSize: 39.6, isBold: true, x0: 6, x1: 160 }),
+    L('4. Stage four', 180, { fontSize: 11.5, x0: 148, x1: 213 }), L('in cycle', 194, { fontSize: 11.5, x0: 160, x1: 201 }),
+    L('3. Variable stage', 226, { fontSize: 11.5, x0: 309, x1: 382 }),
+    L('down channel', 240, { fontSize: 11.5, x0: 306, x1: 386 }),
+    L('to target', 261, { fontSize: 11.5, x0: 304, x1: 388 }),
+    L('2. Quiescent', 356, { fontSize: 11.5, x0: 249, x1: 353 }),
+    L('phase (5 days', 372, { fontSize: 11.5, x0: 254, x1: 348 }),
+    L('to months)', 384, { fontSize: 11.5, x0: 261, x1: 341 }),
+    L('1. Entry site', 424, { fontSize: 11.5, x0: 232, x1: 291 }),
+    ...extraLines,
+  ] });
+  const frame1 = S.slideExtractor.extractSlidePage(stepPg(54));
+  const frame2 = S.slideExtractor.extractSlidePage(stepPg(55, [
+    L('Signal starts early', 231, { fontSize: 19.8, x0: 17, x1: 224 }),
+    L('before onset!', 253, { fontSize: 19.8, x0: 31, x1: 211 }),
+    L('Observe 10 days', 340, { fontSize: 19.8, x0: 21, x1: 221 }),
+    L('after exposure', 364, { fontSize: 19.8, x0: 18, x1: 224 }),
+    L('today', 387, { fontSize: 19.8, x0: 79, x1: 163 }),
+  ]));
+  const collapsed = S.slideExtractor.collapseNearDuplicateSlides([frame1, frame2]);
+  check('mixed-size callout beside numbered steps isolates cleanly and collapses with prior frame',
+    collapsed.length === 1 && collapsed[0].pages.join(',') === '54,55' &&
+    collapsed[0].bullets.includes('2. Quiescent phase (5 days to months)') &&
+    collapsed[0].bullets.includes('3. Variable stage down channel to target') &&
+    collapsed[0].bullets.includes('Observe 10 days after exposure today'), JSON.stringify(collapsed));
+
+  // Cross-column isolated side note never steals subsequent bullet from the main right-side heading
+  const crossSide = { pageNumber: 21, width: 960, height: 540, lines: [
+    L('Assay Panel', 52, { fontSize: 36, isBold: true, x0: 56, x1: 300 }),
+    L('Clinical panel', 312, { fontSize: 32, isBold: true, x0: 546, x1: 867 }),
+    L('• Chemistry marker', 363, { fontSize: 26, x0: 582, x1: 808 }),
+    L('• Cell count marker', 406, { fontSize: 26, x0: 582, x1: 789 }),
+    L('Map note beside list', 480, { fontSize: 18, isBold: true, x0: 293, x1: 500 }),
+    L('• Urine assay marker', 492, { fontSize: 26, x0: 582, x1: 905 }),
+  ] };
+  const cs = S.slideExtractor.extractSlidePage(crossSide).nestedBullets;
+  const noteIdx = cs.findIndex((b) => b.text === 'Map note beside list');
+  const urineIdx = cs.findIndex((b) => b.text === 'Urine assay marker');
+  check('horizontally disjoint left map note defers after bullets so last bullet stays under its heading',
+    urineIdx >= 0 && noteIdx > urineIdx && cs[urineIdx].level === 1, JSON.stringify(cs));
 }
 
 for (const fn of [checkLineKinds, checkBlocksAndScope, checkTables, checkSlideColumns, checkGlyphsAndMath, checkSlideLayouts]) {

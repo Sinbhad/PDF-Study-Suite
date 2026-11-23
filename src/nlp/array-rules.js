@@ -90,7 +90,50 @@
     }));
   }
 
-  const api = { read, cards, SIGNATURES };
+  function findConceptPage(lines, re, fallback) {
+    if (Array.isArray(lines)) {
+      const hit = lines.find((l) => l && l.pageNumber && re.test(String(l.text || '')));
+      if (hit) return hit.pageNumber;
+    }
+    return fallback || null;
+  }
+
+  /** Recognizes foundational array semantics (bounds, aliasing vs copyOf, enhanced for, object arrays). */
+  function readConcepts({ text, lines, startPage } = {}) {
+    const t = String(text || '');
+    const basePage = startPage || (lines && lines[0] && lines[0].pageNumber) || null;
+    const out = [];
+    const pushCard = (algorithm, front, back, re) => {
+      const page = findConceptPage(lines, re, basePage);
+      out.push({
+        front, back, category: 'Rule', kind: 'rule', sourceKind: 'rule', page,
+        rule: { kind: 'array', algorithm, page, statement: back },
+      });
+    };
+    if (/\.length\b/.test(t) && /\b(?:no\s+parentheses|bounds\s+error|0\s*<=\s*i\s*&&\s*i\s*<\s*\w+\.length)\b/i.test(t)) {
+      pushCard('bounds', 'Valid array indices and length syntax',
+        'Valid array indices run from 0 through values.length - 1; length is a field with no parentheses and invalid access throws at run time.',
+        /no\s+parentheses|bounds\s+error|0\s*<=\s*i/i);
+    }
+    if (/Arrays\.copyOf\s*\(/.test(t)) {
+      pushCard('copy-alias', 'Array reference aliasing vs Arrays.copyOf',
+        'Assigning an array variable copies only the reference (aliasing the same array); Arrays.copyOf allocates a separate array copy.',
+        /Arrays\.copyOf/i);
+    }
+    if (/enhanced\s+for\s+loop/i.test(t) && /does\s+not\s+allow\s+you\s+to\s+modify|cannot\s+modify/i.test(t)) {
+      pushCard('enhanced-for', 'Enhanced for-loop element modification rule',
+        'Assigning to the element variable inside an enhanced for loop leaves the underlying array contents unchanged.',
+        /enhanced\s+for\s+loop[^.]*modify/i);
+    }
+    if (/\bnull\s+references\b/i.test(t) && /\bnew\s+[A-Z]\w*\s*\[/.test(t)) {
+      pushCard('object-nulls', 'Initial contents of an object array',
+        'Allocating new BankAccount[n] creates n null references that must each be initialized with objects before use.',
+        /null\s+references/i);
+    }
+    return out;
+  }
+
+  const api = { read, readConcepts, cards, SIGNATURES };
   PDFStudy.arrayRules = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

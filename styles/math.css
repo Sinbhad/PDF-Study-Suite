@@ -6,8 +6,16 @@
   src: local("STIX Two Math"), local("STIXTwoMath-Regular"), url("../vendor/fonts/stix-two/STIXTwoMath-Regular.woff2") format("woff2");
 }
 @font-face {
+  font-family: "PDF Study Math Text"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("STIX Two Text"), local("STIXTwoText-Regular"), url("../vendor/fonts/stix-two/STIXTwoText-Regular.woff2") format("woff2");
+}
+@font-face {
   font-family: "PDF Study Math Text"; font-style: italic; font-weight: 400; font-display: swap;
   src: local("STIX Two Text Italic"), local("STIXTwoText-Italic"), url("../vendor/fonts/stix-two/STIXTwoText-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Math Text"; font-style: normal; font-weight: 600; font-display: swap;
+  src: local("STIX Two Text SemiBold"), local("STIXTwoText-SemiBold"), url("../vendor/fonts/stix-two/STIXTwoText-SemiBold.woff2") format("woff2");
 }
 @font-face {
   font-family: "PDF Study Math Text"; font-style: normal; font-weight: 700; font-display: swap;

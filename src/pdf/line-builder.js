@@ -131,23 +131,92 @@
    * [{ text, x0, x1, fontSize }] in reading order; table-grid.js aligns them into columns.
    */
   const CELL_GAP = 1.5;
+  const CODE_HEAD_RE = /^(?:else\s+)?(?:if|for|while|switch)\s*\([^)]*\)(?:\s*(?:\{|\/\/.*))?$/;
+  const CODE_EVIDENCE_RE = /[;{}]|\b(?:if|else|for|while|switch|return|class|public|private|static|void|int|double|boolean|String|final|new|import|and|or|not|nand|nor|xor|xnor)\b|\.\w+\s*\(/;
+  const BARE_NUM_SAMPLE_RE = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?)*(?:\s*(?:<=|<-|->|=>)\s*[A-Za-z][A-Za-z\s]{2,})?$/;
+  const SPACED_CHARS_RE = /^[A-Za-z](?:\s+[A-Za-z]){2,}$/;
+  const STUB_ASSIGN_RE = /^[A-Za-z_]\w*\s*=$/;
+  const FALSE_CODE_PROSE_RE = /^[A-Z][a-z]+\s+[a-z]{2,}\s+[a-z]{2,}/;
 
   function cellSegments(spans, bodySize) {
     const gap = Math.max(4, (bodySize || 10) * CELL_GAP);
     const segs = [];
+    let lastTrail = false;
     for (const s of spans) {
-      const t = String(s.tex ? `$${s.tex}$` : s.text || '').trim();
+      const raw = String(s.tex ? `$${s.tex}$` : s.text || '');
+      const t = raw.trim();
       if (!t) continue;
+      const hadLead = /^\s/.test(raw);
+      const hadTrail = /\s$/.test(raw);
       const last = segs[segs.length - 1];
       // A bullet glyph set apart from its text is that item's marker, never a cell of its own
       const afterMarker = last && /^[•▪▸◦‣⁃∙◆◇➢➣➤✦✧❖■□●○]$/.test(last.text);
-      if (last && (s.x0 - last.x1 <= gap || afterMarker)) {
-        last.text = `${last.text} ${t}`;
+      const sizeSplit = last && Math.abs((s.fontSize || 0) - (last.fontSize || 0)) >= 4 &&
+        s.x0 - last.x1 >= Math.max(8, Math.min(s.fontSize || 10, last.fontSize || 10) * 1.2);
+      // Isolated single-letter schematic pin ("Q") adjacent to a truth-table bit ("0 X X") stays separate
+      const gatePinSplit = last && /^[A-Z]'?$/.test(last.text) && /^(?:[01Xx](?:\s|$))/.test(t) &&
+        s.x0 - last.x1 >= (bodySize || 10) * 1.05;
+      if (last && !sizeSplit && !gatePinSplit && (s.x0 - last.x1 <= gap || afterMarker)) {
+        const spGap = s.x0 - last.x1;
+        const minFs = Math.min(s.fontSize || 10, last.fontSize || 10);
+        const wordEdge = spGap > -1 && /[a-z.,;:!?]$/.test(last.text) && /^[A-Z][a-z]/.test(t);
+        const needSpace = afterMarker || lastTrail || hadLead || wordEdge || (spGap > minFs * 0.1 && !/^[,.;:!?)\]]/.test(t));
+        last.text = `${last.text}${needSpace ? ' ' : ''}${t}`;
         last.x1 = Math.max(last.x1, s.x1);
         last.fontSize = Math.max(last.fontSize, s.fontSize || 0);
-      } else segs.push({ text: t, x0: s.x0, x1: s.x1, fontSize: s.fontSize || 0 });
+        lastTrail = hadTrail;
+      } else {
+        segs.push({ text: t, x0: s.x0, x1: s.x1, fontSize: s.fontSize || 0 });
+        lastTrail = hadTrail;
+      }
     }
     return segs.length >= 2 ? segs : null;
+  }
+
+  /** Re-evaluates `isCode` on built lines to rescue mixed control headers and reject diagram/sample runs. */
+  function refineCodeLines(lines) {
+    const isCodeShape = (t) => !BARE_NUM_SAMPLE_RE.test(t) && !SPACED_CHARS_RE.test(t) && !STUB_ASSIGN_RE.test(t) &&
+      !(FALSE_CODE_PROSE_RE.test(t) && !/[;{}]|\/\/|\b(?:if|else|for|while|switch|return)\s*\(/.test(t));
+    for (const l of lines) {
+      if (l.isCode && !isCodeShape(l.text)) {
+        l.isCode = false;
+        l.formattedText = l.text;
+      }
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.isCode) continue;
+      const trimmed = String(l.text || '').trim();
+      const fs = l.fontSize || 10;
+      const prev = lines[i - 1];
+      const next = lines[i + 1];
+      const nearPrev = prev && prev.isCode && l.topY - prev.bottomY <= fs * 1.8 && l.topY - prev.bottomY >= -4;
+      const nearNext = next && next.isCode && next.topY - l.bottomY <= fs * 1.8 && next.topY - l.bottomY >= -4;
+      const stmtComment = l.__hasCodeSpan && !l.segments && /;\s*\/\//.test(trimmed) && isCodeShape(trimmed);
+      const trailingComment = !l.segments && /^\/\/\s*\S/.test(trimmed) && nearPrev;
+      const headLine = CODE_HEAD_RE.test(trimmed) && (nearPrev || nearNext || l.__hasCodeSpan);
+      if (headLine || stmtComment || trailingComment) {
+        l.isCode = true;
+        l.formattedText = `\`${l.text.replace(/`/g, "'")}\``;
+      }
+    }
+    // Reject contiguous `isCode` runs that contain zero code syntax (UML object boxes like Rectangle / height = 3030)
+    let start = 0;
+    while (start < lines.length) {
+      if (!lines[start].isCode) { start++; continue; }
+      let end = start + 1;
+      while (end < lines.length && lines[end].isCode && lines[end].topY - lines[end - 1].bottomY <= (lines[end - 1].fontSize || 10) * 2) end++;
+      const run = lines.slice(start, end);
+      const hasRealSyntax = run.some((r) => CODE_EVIDENCE_RE.test(r.text));
+      if (!hasRealSyntax) {
+        for (const r of run) {
+          r.isCode = false;
+          r.formattedText = r.text;
+        }
+      }
+      start = end;
+    }
+    for (const l of lines) delete l.__hasCodeSpan;
   }
 
   /** Groups one region's spans into baseline rows and formats each row as a line object. */
@@ -176,9 +245,73 @@
       }
     }
 
+    // Re-attach high raised script-only groups (e.g. "10^{-14}") to the immediately following baseline group when non-overlapping
+    for (let i = lineGroups.length - 2; i >= 0; i--) {
+      const g = lineGroups[i];
+      const next = lineGroups[i + 1];
+      if (g.spans.length !== 1 || g.maxFontSize > next.bodySize * 0.85) continue;
+      const dy = next.baselineY - g.baselineY;
+      if (dy <= 0 || dy > next.bodySize * 0.55) continue;
+      const s = g.spans[0];
+      const overlaps = next.spans.some((n) => Math.min(s.x1, n.x1) - Math.max(s.x0, n.x0) > 2);
+      if (!overlaps) {
+        next.spans.push(s);
+        next.spans.sort((a, b) => a.x0 - b.x0);
+        lineGroups.splice(i, 1);
+      }
+    }
+
+    // Split left-margin small labels sharing a baseline with a wider body prose column (never multi-row table columns)
+    const bodyCounts = new Map();
+    for (const g of lineGroups) {
+      const len = g.spans.reduce((n, s) => n + (s.text || '').trim().length, 0);
+      const k = Math.round((g.bodySize || 10) * 2) / 2;
+      bodyCounts.set(k, (bodyCounts.get(k) || 0) + len);
+    }
+    let pageBodySize = 10;
+    let maxBodyChars = -1;
+    for (const [k, n] of bodyCounts) if (n > maxBodyChars) [pageBodySize, maxBodyChars] = [k, n];
+    const singleColProse = [];
+    const pairedRows = [];
+    for (const g of lineGroups) {
+      if (pageHeight && g.baselineY < pageHeight * 0.07) continue;
+      const sorted = g.spans.slice().sort((a, b) => a.x0 - b.x0);
+      const cutIdx = sorted.findIndex((s, idx) => idx > 0 && s.x0 - sorted[idx - 1].x1 >= 24);
+      if (cutIdx > 0) {
+        pairedRows.push({ lx: sorted[0].x0, rx: sorted[cutIdx].x0, y: g.baselineY });
+      } else {
+        const words = sorted.map((s) => s.text || '').join(' ').trim().split(/\s+/).filter(Boolean).length;
+        if (words >= 5) singleColProse.push(sorted[0].x0);
+      }
+    }
+    const splitGroups = [];
+    for (const g of lineGroups) {
+      const sorted = g.spans.slice().sort((a, b) => a.x0 - b.x0);
+      const cut = sorted.findIndex((s, idx) => idx > 0 && s.x0 - sorted[idx - 1].x1 >= 24);
+      if (cut <= 0) { splitGroups.push(g); continue; }
+      const left = sorted.slice(0, cut);
+      const right = sorted.slice(cut);
+      const lFs = Math.max(...left.map((s) => s.fontSize || 10));
+      const rFs = Math.max(...right.map((s) => s.fontSize || 10));
+      const lText = left.map((s) => s.text || '').join(' ').trim();
+      const lWords = lText.split(/\s+/).filter(Boolean).length;
+      const rWords = right.map((s) => s.text || '').join(' ').trim().split(/\s+/).filter(Boolean).length;
+      const leftHasCodeOrMath = left.some((s) => s.isCode || s.isMath || s.tex) || /[=<>/+*;$]/.test(lText);
+      const pairRowHits = pairedRows.filter((p) => Math.abs(p.y - g.baselineY) <= rFs * 6 &&
+        Math.abs(p.lx - left[0].x0) <= 12 && Math.abs(p.rx - right[0].x0) <= 12).length;
+      const colHits = singleColProse.filter((x) => Math.abs(x - right[0].x0) <= 12).length;
+      if (!leftHasCodeOrMath && pairRowHits <= 1 && lFs <= rFs * 0.88 && Math.abs(rFs - pageBodySize) <= 1.2 &&
+          lWords <= 5 && !/^\d+[.)]?$/.test(lText) && rWords >= 5 && colHits >= 3) {
+        splitGroups.push({ baselineY: g.baselineY, maxFontSize: lFs, bodySize: lFs, bodySpans: left.length, spans: left });
+        splitGroups.push({ baselineY: g.baselineY, maxFontSize: rFs, bodySize: rFs, bodySpans: right.length, spans: right });
+      } else {
+        splitGroups.push(g);
+      }
+    }
+
     const sf = need('spanFormat', './span-format.js');
     const lines = [];
-    for (const group of lineGroups) {
+    for (const group of splitGroups) {
       group.spans = splitHosts(group.spans);
       group.spans.sort((a, b) => a.x0 - b.x0);
       const { text: trimmed, formattedText, isBold, hasMath, isCode } = sf.formatLine(group.spans);
@@ -198,9 +331,11 @@
         // Body size, not max: a 28pt ∫ or a 6.5pt exponent must not change how the line is classified
         fontSize: body.length ? Math.max(...body.map((s) => s.fontSize)) : group.maxFontSize,
         isBold, hasBullet, hasMath: Boolean(hasMath), isCode: Boolean(isCode),
+        __hasCodeSpan: group.spans.some((s) => s.isCode),
         wordCount: trimmed.split(/\s+/).length, pageWidth, pageHeight,
       });
     }
+    refineCodeLines(lines);
     return lines;
   }
 

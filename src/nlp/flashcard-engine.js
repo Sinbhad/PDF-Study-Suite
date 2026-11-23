@@ -180,7 +180,7 @@
     //    Blocks extraction tags as margin notes, self-checks, tables or syntax boxes become cards of their own kind;
     //    examples and sidebars become none (boxed-cards.js).
     const boxed = dep('boxedCards', './boxed-cards.js');
-    const tagged = boxed.fromBlocks(didacticBlocks);
+    const tagged = boxed.fromBlocks(didacticBlocks, { lines: opts.lines });
     for (const blk of tagged.didactic) {
       addCard(blk.title, stemCards().didacticBack(blk), blk.category, blk.pageNumber, true);
     }

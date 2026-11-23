@@ -183,6 +183,37 @@
     ]);
     check('dedupe: same lemma and nested front with the same back are dropped', kept.map((c) => c.front).join('|') === 'Step function|Ramp', kept.map((c) => c.front).join('|'));
     check('readable: words and doses pass, recognition debris fails', q.readable('10 ml / 200 lb') && q.readable('Dogs (and cats): renal') && !q.readable('Ca2t^∞ spaytic Dea') && !q.readable(', fluke widrug'));
+
+    const ks = S.keyStatements;
+    const advice = S.adviceCards || require('../src/nlp/advice-cards.js');
+    const tocText = [
+      '**2.1.1 Introduction**',
+      '2.1 Sets',
+      '2.6 Matrices',
+      '**Links**',
+      '**Assessment**',
+      'A **proposition** is a declarative statement that holds true or false without ambiguity.',
+      '**2.1.2 Venn Diagrams**',
+      'Venn diagrams are often used to indicate the relationships between sets.',
+      '**4-2 latCheS**',
+      'The **$SR$ latch** is a circuit constructed from two cross-coupled NOR gates.',
+      'Lowercase letters are usually used to denote elements of sets.',
+      'The low level represents logic 0 and the high level represents logic 1.',
+      'A relational operator tests the relationship between two values.',
+      'Copying the reference yields a second reference to the same array.',
+      'If one of the strings ends, the longer string is considered the larger one.',
+    ].join('\n');
+    const ksOut = ks.extract(tocText, {});
+    check('keyStatements: TOC runs skipped, small-caps headings tidied, weak/bare/tautological clozes rejected while valid ones survive',
+      ksOut.some((c) => c.subject === 'Latches' && /SR.*latch/i.test(c.front)) &&
+      ksOut.some((c) => /Venn diagrams/.test(c.front)) &&
+      !ksOut.some((c) => /Matrices|latCheS/.test(c.subject)) &&
+      !ksOut.some((c) => /Lowercase letters|low level|relational operator|Copying the reference|one of the strings/.test(c.front)),
+      JSON.stringify(ksOut));
+    check('adviceCards: concrete quantity & trivial prep backs reject while documented statement forms keep',
+      advice.cardsOfNote('The == operator tests for equality.', (s) => ks.completion(s)).length === 0 &&
+      advice.cardsOfNote('To print five elements, you need four separators.', (s) => ks.completion(s)).length === 0 &&
+      advice.cardsOfNote('A linear search inspects elements in sequence until a match is found.', (s) => ks.completion(s)).length === 1);
   }
 
   function runCardPatternChecks() {

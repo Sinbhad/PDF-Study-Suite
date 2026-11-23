@@ -6,7 +6,7 @@ Field-by-field data contracts across `src/pdf/`, `src/hw/`, `src/nlp/`, and `src
 
 ## 1. Enforcement & Static Checks
 
-- **Load order & exports (`index.html` + `tests/verify_manifest.py` + `tools/sync-manifest.js`):** Every script in `index.html` runs in topological dependency order and exposes `window.PDFStudy.<module>` plus CommonJS `module.exports`. `tests/verify_suite.py` verifies `EXPECTED_SCRIPT_COUNT` (currently `245`) and `EXPECTED_NAMESPACES` without duplicates.
+- **Load order & exports (`index.html` + `tests/verify_manifest.py` + `tools/sync-manifest.js`):** Every script in `index.html` runs in topological dependency order and exposes `window.PDFStudy.<module>` plus CommonJS `module.exports`. `tests/verify_suite.py` verifies `EXPECTED_SCRIPT_COUNT` (currently `248`) and `EXPECTED_NAMESPACES` without duplicates.
 - **Static & runtime enforcement (`tools/check-contracts.js`):** Enforces (all unless `--static-only` skips #5):
   1. `index.html` <-> `tests/verify_manifest.py` exact parity (counts, duplicates, namespaces, existence on disk).
   2. Non-orphan modules (every `.js` file under `src/` is either loaded by `index.html` or listed in `WORKER_ASSETS` in `tests/verify_manifest.py`).
@@ -107,7 +107,7 @@ Invisible render-mode-3 notes-app handwriting layer, kept separate from `pageObj
 }
 ```
 
-### `inkDetect` (`src/pdf/ink-detect.js`, `ocr-lines.js`, `ocr-edits.js`)
+### `inkDetect` (`src/pdf/ink-detect.js`, `src/hw/stroke-detect.js`, `ocr-lines.js`, `ocr-edits.js`)
 
 Attached at `pageObj.ink`:
 
@@ -138,7 +138,7 @@ Attached at `pageObj.ink`:
   "typedIn": false
 }
 ```
-- Constants: `MIN_WORDS = 5`, `MIN_PATH_OPS = 20`, `MIN_IMAGE_OPS = 1`, `MIN_ANNOTATION_STROKES = 4`, `RANGE_SHARE = 0.2`, `RANGE_RUN = 3`.
+- Constants: `MIN_WORDS = 5`, `MIN_PATH_OPS = 20`, `MIN_IMAGE_OPS = 1`, `MIN_ANNOTATION_STROKES = 4`, `MIXED_MAX_WORDS = 15`, `SLIDE_MIXED_MAX_WORDS = 100`, `MIXED_IMAGE_SHARE = 0.25`, `SLIDE_MIXED_IMAGE_SHARE = 0.22`, `MIN_LOOSE_PATHS = 150`, `RANGE_SHARE = 0.2`, `RANGE_RUN = 3`.
 
 ---
 
@@ -343,9 +343,11 @@ Attached at `pageObj.ink`:
   "rule": { "kind": "optional worked rule spec" },
   "teaches": { "kind": "optional attached worked rule" },
   "quote": "optional source snippet for rule cards",
+  "crop": { "pageNumber": 14, "x": 0.15, "y": 0.2, "w": 0.7, "h": 0.35 },
   "table": { "key": "...", "header": [], "row": [], "column": "...", "columnIndex": 1, "entity": "...", "subject": "..." }
 }
 ```
+- `crop` is optional and stores normalized `0..1` page coordinates when a card is cropped from a PDF page (`src/ui/crop-card.js`).
 
 ### `question` (`quiz-engine.js`, `fact-questions.js`, `cloze-questions.js`, `typed-questions.js`, `typed-shape.js`, `recall-questions.js`)
 
@@ -399,7 +401,7 @@ Common fields across all 5 question `type` values:
 
 ### `ocrResult` & `READER_VERSION` (`hw-pipeline.js`, `hw-worker-core.js`, `canvas-read.js`)
 
-- `PDFStudy.hwPipeline.READER_VERSION` = `'ppocr-v5.2026-11-18'` (`src/hw/hw-pipeline.js:24`). Cache entries in `src/ui/ocr-cache.js` are keyed by `${pageNumber}:${READER_VERSION}` so bumping `READER_VERSION` invalidates stale OCR results automatically.
+- `PDFStudy.hwPipeline.READER_VERSION` = `'ppocr-v5.2026-11-23'` (`src/hw/hw-pipeline.js:24`). Cache entries in `src/ui/ocr-cache.js` are keyed by `${pageNumber}:${READER_VERSION}` so bumping `READER_VERSION` invalidates stale OCR results automatically.
 
 ```json
 {
@@ -460,13 +462,14 @@ Persisted per `docId` (`pdf-<fingerprint>` or `doc-<fnv1a64>` from `study-keys.j
       "deleted": false,
       "front": "student-edited front",
       "back": "student-edited back",
+      "crop": { "pageNumber": 14, "x": 0.15, "y": 0.2, "w": 0.7, "h": 0.35 },
       "meta": {},
       "scope": "scopeId",
       "sched": { "due": 1732000000000, "interval": 4, "ease": 2.5 }
     }
   },
   "userCards": [
-    { "id": "u-...", "front": "string", "back": "string", "scope": "scopeId | null", "created": 1732000000000 }
+    { "id": "u-...", "front": "string", "back": "string", "crop": { "pageNumber": 14, "x": 0.15, "y": 0.2, "w": 0.7, "h": 0.35 }, "scope": "scopeId | null", "created": 1732000000000 }
   ],
   "flags": {
     "s0123456789abcdef": { "at": 1732000000000, "text": "normalised source", "questionKey": "q..." }

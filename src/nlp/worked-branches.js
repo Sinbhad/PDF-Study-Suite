@@ -138,16 +138,124 @@
     });
   }
 
+  function compareJavaLex(a, b) {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  }
+
+  function conceptQuestions(card, seed, variant, question) {
+    const r = card.rule;
+    const pNote = r.page ? ` (p. ${r.page})` : '';
+    switch (r.subtype) {
+      case 'string-equals': {
+        const samples = [
+          { word: 'Tomato', prefix: 'Tom', len: 3 },
+          { word: 'Banana', prefix: 'Ban', len: 3 },
+          { word: 'Citrus', prefix: 'Cit', len: 3 },
+          { word: 'Orange', prefix: 'Ora', len: 3 },
+        ];
+        const s = samples[(hash(`streq|${seed}`) + variant) % samples.length];
+        const useEqOp = (seed + variant) % 2 === 0;
+        const sub = s.word.slice(0, s.len);
+        const realEq = sub === s.prefix;
+        const expr = useEqOp
+          ? `new String("${s.word}").substring(0, ${s.len}) == "${s.prefix}"`
+          : `"${s.word}".substring(0, ${s.len}).equals("${s.prefix}")`;
+        const ans = useEqOp ? 'false (distinct object references)' : 'true (matching character values)';
+        const wrong = useEqOp
+          ? ['true (matching character values)', 'true (identical prefix text)', 'compile error (bad comparison)']
+          : ['false (distinct object references)', 'false (prefix omits end index)', 'compile error (chained method)'];
+        return question({
+          kind: 'branch-streq', key: `${s.word}|${useEqOp}`, label: 'Strings', card, seed,
+          stem: `What does the Java expression \`${expr}\` evaluate to?`,
+          answer: ans, wrong,
+          explanation: `${useEqOp
+            ? `substring creates a separate String object, so == compares memory references (false even though "${sub}" matches "${s.prefix}")`
+            : `String.equals compares character contents, and "${s.word}".substring(0, ${s.len}) is "${sub}", giving ${realEq}`}${pNote}.`,
+        });
+      }
+      case 'compare-to': {
+        const triples = [
+          ['car', 'cart', 'cat'],
+          ['Cat', 'car', 'dog'],
+          ['99', 'Apple', 'apple'],
+          ['B', 'a', 'ab'],
+        ];
+        const t = triples[(hash(`cmpto|${seed}`) + variant) % triples.length];
+        const sorted = [...t].sort(compareJavaLex);
+        const format = (arr) => arr.map((x) => `"${x}"`).join(' < ');
+        const wrongs = [
+          format([sorted[1], sorted[0], sorted[2]]),
+          format([sorted[2], sorted[1], sorted[0]]),
+          format([sorted[0], sorted[2], sorted[1]]),
+        ];
+        return question({
+          kind: 'branch-cmpto', key: sorted.join('|'), label: 'Strings', card, seed,
+          stem: `Under Java's \`compareTo\` ordering (digits before uppercase before lowercase), which order goes from smallest to largest?`,
+          answer: format(sorted), wrong: wrongs,
+          explanation: `Java compares UTF-16 character codes position by position (digits < A-Z < a-z; shorter prefixes first), giving ${format(sorted)}${pNote}.`,
+        });
+      }
+      case 'null-empty': {
+        const askNullTest = variant % 2 === 0;
+        return question({
+          kind: 'branch-null', key: askNullTest ? 'test' : 'diff', label: 'References', card, seed,
+          stem: askNullTest
+            ? 'In Java, which expression safely checks whether a String variable `name` refers to no object?'
+            : 'What distinguishes a `null` String reference from the empty string `""` in Java?',
+          answer: askNullTest ? '`name == null`' : 'A null reference points to no object; "" is a length-0 String object',
+          wrong: askNullTest
+            ? ['`name.equals(null)`', '`name.equals("")`', '`name.length() == 0`']
+            : ['Calling length() returns 0 on both references safely', 'The empty string "" lacks any allocated String object', 'Using equals(null) compares empty string contents safely'],
+          explanation: `Use == null to test whether a reference points to no object (calling a method on null throws NullPointerException); "" is an actual String of length 0${pNote}.`,
+        });
+      }
+      case 'dangling-semi': {
+        const base = 10 + ((hash(`semi|${seed}`) + variant * 3) % 5);
+        const limit = base + 3;
+        const delta = 2;
+        const traced = base - delta;
+        const code = `int n = ${base}; if (n > ${limit}); { n = n - ${delta}; }`;
+        return question({
+          kind: 'branch-semi', key: `${base}|${limit}`, label: 'Trace', card, seed,
+          stem: `What is \`n\` after executing \`${code}\`?`,
+          answer: String(traced),
+          wrong: [String(base), String(limit), String(base + delta)],
+          explanation: `The semicolon after if (n > ${limit}); ends an empty statement, so { n = n - ${delta}; } executes unconditionally, leaving n = ${traced}${pNote}.`,
+        });
+      }
+      case 'float-epsilon': {
+        return question({
+          kind: 'branch-eps', key: variant % 2 === 0 ? 'abs' : 'exact', label: 'Floating-Point', card, seed,
+          stem: variant % 2 === 0
+            ? 'With `x = 1.0`, `y = 2.0`, and `EPSILON = 1E-14`, why is `(x - y <= EPSILON)` wrong as a near-equality test?'
+            : 'Which Java expression reliably checks whether two `double` values `a` and `b` match within tolerance `EPSILON`?',
+          answer: variant % 2 === 0
+            ? 'Negative differences like -1.0 also satisfy <= EPSILON'
+            : 'Condition: `Math.abs(a - b) <= EPSILON`',
+          wrong: variant % 2 === 0
+            ? ['Rounding increases positive x - y past double range', 'EPSILON converts both doubles into exact integers', 'Using <= rejects two equal negative doubles']
+            : ['Condition: `Math.abs(a) - b <= EPSILON`', 'Condition: `(a - b) * 1.0 <= EPSILON`', 'Condition: `Math.abs(a + b) <= EPSILON`'],
+          explanation: `Both signs of difference must be small, so Math.abs(x - y) <= EPSILON checks |x - y| <= EPSILON without accepting large negative differences${pNote}.`,
+        });
+      }
+      default:
+        return null;
+    }
+  }
+
   function build(cards, opts = {}) {
     const { seed = 0, variant = 0, question } = opts;
     const out = [];
     for (const card of (cards || []).filter((c) => c && c.rule && c.rule.kind === 'branch')) {
-      out.push(card.rule.form === 'chain' ? chainQuestion(card, seed, variant, question) : choiceQuestion(card, seed, variant, question));
+      if (card.rule.form === 'chain') out.push(chainQuestion(card, seed, variant, question));
+      else if (card.rule.form === 'concept') out.push(conceptQuestions(card, seed, variant, question));
+      else out.push(choiceQuestion(card, seed, variant, question));
     }
     return out.filter(Boolean);
   }
 
-  const api = { build, runChain, runChoice };
+  const api = { build, runChain, runChoice, compareJavaLex };
   PDFStudy.workedBranches = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

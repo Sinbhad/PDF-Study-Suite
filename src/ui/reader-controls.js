@@ -35,6 +35,8 @@
 
     const canvas = document.getElementById('pdfCanvas');
     const fallbackEl = document.getElementById('readerTextFallback');
+    const cropBtn = document.getElementById('readerCropCardBtn');
+    if (cropBtn) cropBtn.classList.toggle('hidden', !(appState.parsedPdf && appState.parsedPdf.pdfDoc));
 
     if (appState.parsedPdf.pdfDoc) {
       canvas.classList.remove('hidden');
@@ -137,6 +139,25 @@
         PDFStudy.main.renderActiveTab();
       };
     }
+    const toolbar = document.querySelector('#pdfReaderPanel .reader-toolbar');
+    if (toolbar && !document.getElementById('readerCropCardBtn')) {
+      const group = document.createElement('div');
+      group.className = 'reader-group';
+      const cropBtn = document.createElement('button');
+      cropBtn.type = 'button';
+      cropBtn.id = 'readerCropCardBtn';
+      cropBtn.className = 'btn btn-secondary btn-sm';
+      cropBtn.textContent = 'Card from page area';
+      cropBtn.title = 'Crop an area of this page into a flashcard';
+      cropBtn.addEventListener('click', () => {
+        const cur = (PDFStudy.main && PDFStudy.main.appState) || appState;
+        if (PDFStudy.cropCard) PDFStudy.cropCard.open({ pageNumber: cur.currentReaderPage, opener: cropBtn });
+      });
+      group.appendChild(cropBtn);
+      toolbar.appendChild(group);
+    }
+    const cropBtn = document.getElementById('readerCropCardBtn');
+    if (cropBtn) cropBtn.classList.toggle('hidden', !(appState.parsedPdf && appState.parsedPdf.pdfDoc));
   }
 
   PDFStudy.readerControls = { renderReaderPage, jumpToPage, initReaderControls, syncSplitBtn };

@@ -101,7 +101,10 @@
    * that you have ..."): read as one line, the labels and the code interleave and the card cannot be studied.
    */
   function isCalloutDiagram(text) {
-    if (!/`/.test(text)) return false;
+    if (/\b(?:These\s+quantities|Check\s+that|One\s+of:|See\s+Table)\b/i.test(text)) return true;
+    if (!/`/.test(text)) {
+      return (text.match(/[A-Za-z]{3,}/g) || []).length >= CALLOUT_WORDS && /(?:==|!=|<=|>=|[<>];|\{\s*statements?\s*\})/.test(text);
+    }
     const outside = text.replace(/`[^`]*`/g, ' ');
     return (outside.match(/[A-Za-z]{3,}/g) || []).length >= CALLOUT_WORDS;
   }
@@ -113,10 +116,42 @@
     return Boolean(m) && !m[4].trim();
   }
 
-  function fromBlocks(blocks) {
+  /** Context heading or caption for an untitled table block on the same page ("Verilog...", "VHDL..."). */
+  function tableSubject(blk, lines) {
+    const rawTitle = plain(blk.title || blk.caption);
+    if (rawTitle) return rawTitle;
+    const h0 = Array.isArray(blk.header) ? plain(blk.header[0]) : '';
+    const langFromHeader = (h0.match(/\b(Verilog|VHDL)\b/i) || [])[1];
+    if (langFromHeader) return /vhdl/i.test(langFromHeader) ? 'VHDL' : 'Verilog';
+    if (!lines || !lines.length || !blk.pageNumber) return '';
+    const pageLines = lines.filter((l) => l && l.pageNumber === blk.pageNumber);
+    const probe = h0 ? h0.toLowerCase() : '';
+    const at = probe ? pageLines.findIndex((l) => l.kind === 'table' && String(l.text || '').toLowerCase().includes(probe)) : -1;
+    if (at <= 0) return '';
+    for (let k = at - 1; k >= Math.max(0, at - 4); k--) {
+      const cand = pageLines[k];
+      if (!cand || (cand.kind !== 'heading' && cand.kind !== 'caption')) continue;
+      const txt = plain(cand.text).replace(/\bVHDl\b/g, 'VHDL');
+      if (/^Table\s+\d+(?:\.\d+)*$/i.test(txt)) continue;
+      const lang = (txt.match(/\b(Verilog|VHDL)\b/i) || [])[1];
+      if (lang) return /vhdl/i.test(lang) ? 'VHDL' : 'Verilog';
+      return txt;
+    }
+    return '';
+  }
+
+  function fromBlocks(blocks, opts = {}) {
     const didactic = [];
     const boxes = []; // numbered definition and theorem boxes, as cards named by their term
     const cards = [];
+    const tables = dep('tableCards', './table-cards.js');
+    const rowCounts = new Map();
+    for (const blk of blocks || []) {
+      if (blk && blk.kind === 'table' && tables) {
+        new Set(tables.rowNames(blk)).forEach((n) => rowCounts.set(n, (rowCounts.get(n) || 0) + 1));
+      }
+    }
+    const ambiguous = new Set([...rowCounts].filter(([, n]) => n > 1).map(([name]) => name));
     for (const blk of blocks || []) {
       if (!blk) continue;
       const kind = blk.kind || '';
@@ -140,7 +175,8 @@
       } else if (kind === 'self-check') {
         cards.push(...selfCheckCards(blk));
       } else if (kind === 'table') {
-        cards.push(...dep('tableCards', './table-cards.js').rowCards(blk, { subject: plain(blk.title) }).map((c) => ({ ...c, page })));
+        const subject = tableSubject(blk, opts.lines);
+        cards.push(...tables.rowCards(blk, { subject, ambiguous }).map((c) => ({ ...c, page })));
       } else if (kind === 'syntax') {
         if (plain(blk.title) && textOf(blk) && !isCalloutDiagram(textOf(blk))) cards.push({ front: `${plain(blk.title)} — syntax`, back: textOf(blk), category: 'Formula', kind: 'formula', sourceKind: 'formula', page });
         // A callout diagram still prints its templates plainly ("To construct an array: new typeName[length]")

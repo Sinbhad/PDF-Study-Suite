@@ -12,6 +12,9 @@
 
   const mod = (key, file) => PDFStudy[key] || (typeof require === 'function' ? require(file) : null);
   const geometry = () => mod('inkGeometry', './ink-geometry.js');
+  const strokeDetect = () => {
+    try { return mod('hwStrokeDetect', '../hw/stroke-detect.js'); } catch (_err) { return null; }
+  };
 
   const MIN_WORDS = 5;
   const MIN_PATH_OPS = 20;
@@ -20,10 +23,15 @@
   const MIN_ANNOTATION_STROKES = 4;
   // A picture next to typed text is read only on a page with few typed words (a title and a caption) ...
   const MIXED_MAX_WORDS = 15;
+  // ... unless it is a landscape slide where an untexted picture sits beside typed bullets
+  const SLIDE_MIXED_MAX_WORDS = 100;
+  const SLIDE_MIN_ASPECT = 1.15;
   // ... when pictures with at most this many typed words over them ...
   const IMAGE_MAX_WORDS_OVER = 3;
+  const SLIDE_IMAGE_MAX_WORDS_OVER = 2;
   // ... cover at least this share of the page (logos and icons stay well under it)
   const MIXED_IMAGE_SHARE = 0.25;
+  const SLIDE_MIXED_IMAGE_SHARE = 0.22;
   // Painted paths away from every text line that mark handwriting drawn over a typed page
   const MIN_LOOSE_PATHS = 150;
   const LOOSE_MAX_SIDE = 0.3; // longer paths are frames, rules and backgrounds, not pen strokes
@@ -73,7 +81,7 @@
   const textLines = (pageObj) => ((pageObj && pageObj.lines) || []).filter((l) => !l.isMargin);
 
   /** Pictures with (almost) no typed words over them, when together they cover enough of the page. */
-  function untextedImages(pageObj, lines, images) {
+  function untextedImages(pageObj, lines, images, minShare = MIXED_IMAGE_SHARE, maxWordsOver = IMAGE_MAX_WORDS_OVER) {
     const geo = geometry();
     const page = { x: 0, y: 0, w: pageObj.width || 0, h: pageObj.height || 0 };
     const pageArea = page.w * page.h;
@@ -90,11 +98,11 @@
           return cx >= img.x && cx <= img.x + img.w && cy >= img.y && cy <= img.y + img.h;
         })
         .reduce((sum, l) => sum + (l.wordCount || 0), 0);
-      if (wordsOver > IMAGE_MAX_WORDS_OVER) continue;
+      if (wordsOver > maxWordsOver) continue;
       covered += area;
       boxes.push(img);
     }
-    return covered / pageArea >= MIXED_IMAGE_SHARE ? boxes : [];
+    return covered / pageArea >= minShare ? boxes : [];
   }
 
   /** Painted paths that are stroke-sized and touch no text line (bullets and underlines sit on their line). */
@@ -116,27 +124,41 @@
   }
 
   /** Why a page with typed text still has something to read: 'annotation-ink' | 'image' | 'paths' | null. */
-  function mixedReason(pageObj, words, extra) {
+  function mixedReason(pageObj, words, extra, opts) {
     const annot = (extra && extra.annotationInk) || null;
     if (annot && annot.strokes >= MIN_ANNOTATION_STROKES) return { why: 'annotation-ink', boxes: annot.boxes || [] };
     const geo = extra && extra.geometry;
     if (!geo || !geometry()) return null;
     const lines = textLines(pageObj);
+    const aspect = (pageObj && pageObj.aspectRatio) || (pageObj && pageObj.width && pageObj.height ? pageObj.width / pageObj.height : 0);
+    const isSlide = Boolean((opts && opts.slides) || (extra && extra.slides) || aspect > SLIDE_MIN_ASPECT);
     if (words <= MIXED_MAX_WORDS) {
       const boxes = untextedImages(pageObj, lines, geo.images || []);
       if (boxes.length) return { why: 'image', boxes };
     }
-    if (geo.pathsMeasured && loosePaths(pageObj, lines, geo.paths || []) >= MIN_LOOSE_PATHS) return { why: 'paths', boxes: [] };
+    if (geo.pathsMeasured) {
+      const sd = strokeDetect();
+      if (sd && typeof sd.clusterHandwritingPaths === 'function') {
+        const clustered = sd.clusterHandwritingPaths(geo.paths || [], lines, { width: pageObj.width || 0, height: pageObj.height || 0 });
+        if (clustered && clustered.triggered) return { why: 'paths', boxes: clustered.readBoxes || [] };
+      } else if (loosePaths(pageObj, lines, geo.paths || []) >= MIN_LOOSE_PATHS) {
+        return { why: 'paths', boxes: [] };
+      }
+    }
+    if (isSlide && words <= SLIDE_MIXED_MAX_WORDS) {
+      const slideBoxes = untextedImages(pageObj, lines, geo.images || [], SLIDE_MIXED_IMAGE_SHARE, SLIDE_IMAGE_MAX_WORDS_OVER);
+      if (slideBoxes.length) return { why: 'image', boxes: slideBoxes };
+    }
     return null;
   }
 
   /**
-   * extra (optional): { annotationInk: { strokes, boxes }, geometry: { images, paths, pathsMeasured } } from
+   * extra (optional): { annotationInk: { strokes, boxes }, geometry: { images, paths, pathsMeasured }, slides?: boolean } from
    * ink-geometry.js. Without it only the operator counts decide, as before.
    * -> { needsRecognition, reason: 'has-text' | 'blank' | 'no-text' | 'mixed', mixed?, readBoxes?,
    *      pathOps, imageOps, annotationStrokes }
    */
-  function assess(pageObj, stats, extra) {
+  function assess(pageObj, stats, extra, opts) {
     const pathOps = (stats && stats.pathOps) || 0;
     const imageOps = (stats && stats.imageOps) || 0;
     const annotationStrokes = (extra && extra.annotationInk && extra.annotationInk.strokes) || 0;
@@ -148,7 +170,7 @@
       out.needsRecognition = hasInk;
       return out;
     }
-    const mixed = mixedReason(pageObj, words, extra);
+    const mixed = mixedReason(pageObj, words, extra, opts);
     if (mixed) {
       Object.assign(out, { needsRecognition: true, reason: 'mixed', mixed: mixed.why, readBoxes: mixed.boxes });
     }
@@ -228,6 +250,7 @@
   PDFStudy.inkDetect = {
     opStats, assess, pagesNeeding, selectForReading, summarise, loadedPages,
     MIN_WORDS, MIN_PATH_OPS, MIN_IMAGE_OPS, MIN_ANNOTATION_STROKES, MIXED_MAX_WORDS, MIXED_IMAGE_SHARE, MIN_LOOSE_PATHS,
+    SLIDE_MIXED_MAX_WORDS, SLIDE_MIXED_IMAGE_SHARE, SLIDE_IMAGE_MAX_WORDS_OVER, SLIDE_MIN_ASPECT,
     RANGE_SHARE, RANGE_RUN,
   };
   if (typeof module !== 'undefined' && module.exports) {

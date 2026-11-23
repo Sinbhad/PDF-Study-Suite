@@ -177,7 +177,14 @@
     let added = [];
     if (!verdict.picture && !verdict.held) {
       const mixed = ink.reason === 'mixed';
-      added = merge.additions(toPageLines(fresh, pageObj), mixed, ink.mixed === 'image' ? ink.readBoxes : null);
+      let within = null;
+      if (mixed && Array.isArray(ink.readBoxes) && ink.readBoxes.length) {
+        if (ink.mixed === 'image') within = ink.readBoxes;
+        else if (ink.mixed === 'paths') {
+          within = ink.readBoxes.map((b) => ({ x: b.x - 6, y: b.y - 6, w: b.w + 12, h: b.h + 12 }));
+        }
+      }
+      added = merge.additions(toPageLines(fresh, pageObj), mixed, within);
     }
     pageObj.lines = merge.mergeLines(typed, added);
     pageObj.wordCount = pageObj.lines.reduce((sum, l) => sum + l.wordCount, 0);

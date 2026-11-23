@@ -1,5 +1,5 @@
 /**
- * Practice Test / Exam Generator (PDFStudy.testEngine) — ratified contract (#9/#13 on the swarm board).
+ * Practice Test / Exam Generator (PDFStudy.testEngine).
  * generateTest(input, { maxQuestions, mode, didacticBlocks, sections, scopeTitle, seedOffset,
  *                       quizCount, quizSeed, excludeSources, cards })
  *   -> { title, sections: [{ name, questions }], questions, total, skills }

@@ -1,5 +1,31 @@
 /* Design tokens: "paper and ink". Light is the default and follows the system; the theme toggle
-   pins a choice with data-theme="light|dark" on <html>. System font stacks only (offline app): one humanist sans for UI and reading. */
+   pins a choice with data-theme="light|dark" on <html>. Self-hosted three-family typography (SIL OFL 1.1). */
+@font-face {
+  font-family: "PDF Study Sans"; font-style: normal; font-weight: 100 900; font-display: swap;
+  font-feature-settings: "cv05" 1, "cv08" 1;
+  src: local("Inter Variable"), local("InterVariable"), url("../vendor/fonts/inter/InterVariable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Sans"; font-style: italic; font-weight: 100 900; font-display: swap;
+  font-feature-settings: "cv05" 1, "cv08" 1;
+  src: local("Inter Variable Italic"), local("InterVariable-Italic"), url("../vendor/fonts/inter/InterVariable-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("JetBrains Mono Regular"), local("JetBrainsMono-Regular"), url("../vendor/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Mono"; font-style: italic; font-weight: 400; font-display: swap;
+  src: local("JetBrains Mono Italic"), local("JetBrainsMono-Italic"), url("../vendor/fonts/jetbrains-mono/JetBrainsMono-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Mono"; font-style: normal; font-weight: 600; font-display: swap;
+  src: local("JetBrains Mono SemiBold"), local("JetBrainsMono-SemiBold"), url("../vendor/fonts/jetbrains-mono/JetBrainsMono-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "PDF Study Mono"; font-style: normal; font-weight: 700; font-display: swap;
+  src: local("JetBrains Mono Bold"), local("JetBrainsMono-Bold"), url("../vendor/fonts/jetbrains-mono/JetBrainsMono-Bold.woff2") format("woff2");
+}
 :root {
   color-scheme: light;
   /* Surfaces */
@@ -34,10 +60,10 @@
   --scrim: rgba(27, 26, 23, 0.38);
 
   /* Type */
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --font-read: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Noto Sans", Roboto, Arial, sans-serif;
-  --font-head: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Noto Sans", Roboto, Arial, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-ui: "PDF Study Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-read: "PDF Study Sans", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Noto Sans", Roboto, Arial, sans-serif;
+  --font-head: "PDF Study Math Text", "STIX Two Text", Georgia, Cambria, serif;
+  --font-mono: "PDF Study Mono", "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --fs-xs: 0.75rem;    /* 12 */
   --fs-sm: 0.8125rem;  /* 13 */
   --fs-md: 0.9375rem;  /* 15 UI base */

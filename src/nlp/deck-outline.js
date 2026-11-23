@@ -36,12 +36,19 @@
   // A body line this much larger than the slide's bullets is the slide's real title, misplaced by extraction.
   const TITLE_SIZE_RATIO = 1.4;
 
-  // A bullet cut off mid-phrase by the slide layout ("... contains both clorsulon and").
-  const CUT_TAIL_RE = /\b(?:and|or|of|the|a|an|to|with|by|in|for|both|from|that)$/i;
+  // A bullet cut off mid-phrase by the slide layout ("... contains both clorsulon and", "up to 10 days before").
+  const CUT_TAIL_RE = /\b(?:and|or|of|the|a|an|to|with|by|in|for|both|from|that|before|after|through|during|since|until|without|within|when|where|which)$/i;
 
   const plain = (s) => String(s || '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
   const norm = (s) => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const wordCount = (s) => plain(s).split(/\s+/).filter(Boolean).length;
+  /** Repair split or doubled markdown emphasis ("**free**-**standing**", "****Fatal****", "**Vaccination***"). */
+  const cleanBold = (s) => String(s || '')
+    .replace(/\*{3,}([^*\n]+)\*{3,}/g, '**$1**')
+    .replace(/\*\*-\*\*/g, '-')
+    .replace(/\*\*([ \t]+)\*\*/g, '$1')
+    .replace(/(\*\*[^*\n]+\*\*)\*(?!\*)/g, '$1')
+    .trim();
 
   /**
    * Two narrow columns the extraction read as one: every cell holds the same number of values ("1:200 <1:100")
@@ -176,40 +183,167 @@
   // Running words never found inside a list of names
   const NAME_JOIN_RE = /^(?:and|or|of|the|a|an|in|to|with|for|is|are|by|on|from|as)$/;
 
+  // Organising aspect subheadings that open a sibling unit rather than nesting under a prior full sentence.
+  const ASPECT_BREAK_RE =
+    /^(?:Adverse\s+Effects?|Side\s+Effects?|Indications?|Contraindications?|Mechanism|Pharmacokinetics|Pharmacodynamics|Absorption|Distribution|Metabolism|Elimination|Excretion|Toxicity|Dosage|Dose|Clinical\s+Signs|Diagnosis|Treatment|Prevention|Control|Prognosis|Pathogenesis|Pathology)\b/i;
+  const RHETORICAL_Q_RE = /^(?:what|why|how)\s+(?:do|does|did|is|are)\s+(?:all\s+of\s+these|these|this|that)\b/i;
+
   function pickBullets(raw, slide, seen, read, furniture) {
+    const cf = dep('contentFilter', './content-filter.js');
+    const dt = dep('deckTerms', './deck-terms.js');
     const { nodes: rawNodes, size } = read || readSlide(raw, slide);
     const all = splitNameRuns(rawNodes);
     const qaText = new Set((slide.qa || []).flatMap((q) => [norm(q.question), norm(q.answer)]));
+    const rawMeta = new Map();
+    for (const nb of (raw && raw.nestedBullets) || []) {
+      if (nb && nb.text) rawMeta.set(norm(nb.text), nb);
+    }
     // A recurring badge is dropped unless lines nest under it (then it is a recurring heading, kept).
     // A bulleted item ("• albendazole" listed on several slides) is content, never a badge.
     const badge = (n, i) => furniture && !n.glyph && furniture.has(norm(n.text)) && !(all[i + 1] && all[i + 1].level > n.level);
-    const content = all.filter((n, i) => !qaText.has(norm(n.text)) && !/\s\|\s/.test(n.text) && !badge(n, i));
+    const isDiagramOverlay = (n) => {
+      const p = plain(n.text);
+      if (n.kind === 'caption' || n.kind === 'url' || n.kind === 'folio' || n.isAnnotation) return true;
+      if (/^\([^)]{2,40}\)$/.test(p)) return true; // parenthetical photo label "(dead in cage)"
+      if (size && n.fontSize >= size * 2.5 && !n.glyph && wordCount(p) <= 2) return true; // oversized banner "**DIC**"
+      if (/^(?:my\s+(?:cat|dog|pet|horse)\s+[A-Z]|a\s+\w+\s+learning\s+(?:their|his|her)\b)|\b(?:poop|pooping)\b/i.test(p)) return true;
+      return false;
+    };
+    const content = all.filter((n, i) => !qaText.has(norm(n.text)) && !/\s\|\s/.test(n.text) && !badge(n, i) && !isDiagramOverlay(n));
     const top = content.length ? Math.min(...content.map((n) => n.level)) : 0;
-    // A nested line is judged against the line above it at a shallower level.
-    // ... and only by a line in its own column: labels set beside a figure are not sub-points of the text
-    const sameColumn = (a, b) => a.column === null || b.column === null || a.column === undefined || b.column === undefined || a.column === b.column;
+    // A nested line is judged against the line above it at a shallower level, in its own column.
+    const sameColumn = (a, b) => {
+      if (a.layoutColumn !== undefined && b.layoutColumn !== undefined && a.layoutColumn !== b.layoutColumn) return false;
+      return a.column === null || b.column === null || a.column === undefined || b.column === undefined || a.column === b.column;
+    };
+    const isColumnNameList = (idx) => {
+      const cur = content[idx];
+      const meta = rawMeta.get(norm(cur.text));
+      const lc = cur.layoutColumn !== undefined ? cur.layoutColumn : (meta && meta.layoutColumn);
+      if (!lc || !size || cur.fontSize < size * 0.7 || !/^[A-Z][a-z]{5,}(?:\s+\S+)?$/.test(plain(cur.text))) return false;
+      const peers = content.filter((x) => {
+        const xm = rawMeta.get(norm(x.text));
+        const xlc = x.layoutColumn !== undefined ? x.layoutColumn : (xm && xm.layoutColumn);
+        return xlc === lc && x.fontSize === cur.fontSize && /^[A-Z][a-z]{5,}(?:\s+\S+)?$/.test(plain(x.text));
+      });
+      return peers.length >= 2;
+    };
     const kept = content.filter((n, i) => {
+      const meta = rawMeta.get(norm(n.text));
+      if (meta && (meta.kind === 'caption' || meta.kind === 'url')) return false;
       const parent = n.level > top ? content.slice(0, i).reverse().find((p) => p.level < n.level && sameColumn(p, n)) : null;
-      return !su().lineNoise(n, size, parent && parent.fontSize);
-    });
-    let units = su().units(kept).map((u) => ({
-      text: u.node.text,
-      children: joinRuns(nestGrandchildren(u.children), (c) => c.text, (t) => ({ text: t, kids: [] })).map(childOf),
+      const reason = su().lineNoise(n, size, parent && parent.fontSize);
+      if (!reason) return true;
+      if (reason === 'label') {
+        const prev = i > 0 ? content[i - 1] : null;
+        if (meta && meta.bullet && n.fontSize >= size * 0.65 && wordCount(n.text) >= 2) return true;
+        if (prev && sameColumn(prev, n) && /:\s*$/.test(plain(prev.text)) && wordCount(n.text) >= 3 && n.fontSize >= size * 0.65) return true;
+        if (isColumnNameList(i)) return true;
+      }
+      return false;
+    }).map((n) => ({
+      ...n,
+      text: cleanBold(n.text),
+      fontSize: Number.isFinite(n.fontSize) ? Math.round(n.fontSize) : n.fontSize,
     }));
+    // Repair column headings (short all-bold lines right before equal-size prose in the same column whose indent dropped)
+    // and join lines broken right after a trailing arrow ("... →" + "systemic spread...").
+    for (let i = 0; i < kept.length - 1; i++) {
+      const a = kept[i];
+      const b = kept[i + 1];
+      const ap = plain(a.text);
+      const bp = plain(b.text);
+      if (sameColumn(a, b) && a.fontSize === b.fontSize && /^\*\*[^*]+\*\*$/.test(a.text.trim()) &&
+        wordCount(ap) <= 4 && wordCount(bp) >= 6 && !/^\*\*[^*]+\*\*$/.test(b.text.trim()) && a.level > b.level) {
+        a.level = b.level;
+        b.level = a.level + 1;
+      } else if (/→\s*$/.test(ap) && /^[a-z]/.test(bp) && b.level <= a.level) {
+        a.text = `${a.text.trim()} ${b.text.trim()}`;
+        kept.splice(i + 1, 1);
+        i--;
+      }
+    }
+    // Promote colon-unsplit aspect children ("Adverse Effects None, ...") and unwrap opinion-only wrappers ("In my experience...").
+    const splitUnits = [];
+    for (const u of su().units(kept)) {
+      if (/\bin\s+my\s+(?:experience|opinion)\b/i.test(plain(u.node.text)) && u.children.length) {
+        u.children.forEach((c) => splitUnits.push({ node: { ...u.node, text: c.text, level: c.level }, children: [] }));
+        continue;
+      }
+      const headKids = [];
+      let detached = null;
+      for (const c of u.children) {
+        const cp = plain(c.text);
+        const splitSibling = c.level <= u.node.level && (ASPECT_BREAK_RE.test(cp) || (wordCount(cp) >= 4 && /\b(?:requires?|is|are|can|causes?)\b/i.test(cp)));
+        if (!detached && splitSibling) {
+          const formatted = cp.replace(/^(Adverse\s+Effects?)\s+(None\b)/i, '$1: $2');
+          detached = { node: { ...u.node, text: formatted !== cp ? formatted : c.text, level: c.level }, children: [] };
+          splitUnits.push({ node: u.node, children: headKids });
+          splitUnits.push(detached);
+          continue;
+        }
+        if (detached) {
+          if (c.level <= detached.node.level && ASPECT_BREAK_RE.test(cp)) {
+            detached = { node: { ...u.node, text: c.text, level: c.level }, children: [] };
+            splitUnits.push(detached);
+          } else {
+            detached.children.push(c);
+          }
+        } else {
+          headKids.push(c);
+        }
+      }
+      if (!detached) splitUnits.push(u);
+    }
+    // Extract a child that is a full labelled definition with its own nested treatment/details ("Bastard strangles: ...").
+    const expandedUnits = [];
+    for (const u of splitUnits) {
+      const kids = u.children;
+      const defIdx = dt && dt.labelledDefinition ? kids.findIndex((c, idx) => c.level === u.node.level + 1 && dt.labelledDefinition(c.text) && kids[idx + 1] && kids[idx + 1].level > c.level) : -1;
+      if (defIdx >= 0) {
+        expandedUnits.push({ node: u.node, children: kids.slice(0, defIdx) });
+        expandedUnits.push({ node: { ...u.node, text: kids[defIdx].text, level: kids[defIdx].level }, children: kids.slice(defIdx + 1) });
+      } else {
+        expandedUnits.push(u);
+      }
+    }
+    let units = expandedUnits.map((u) => {
+      let text = u.node.text;
+      let children = u.children;
+      // If a parent bullet wraps mid-phrase ending in a preposition ("... tick-borne disease in" + "North America" / places),
+      // fold short child items inline so no cut-off preposition leaks into the outline.
+      if (CUT_TAIL_RE.test(plain(text)) && !/:$/.test(plain(text)) && children.length >= 1) {
+        if (children.length === 1 && wordCount(children[0].text) <= 5) {
+          text = `${text.trim()} ${plain(children[0].text)}`;
+          children = [];
+        } else if (children.length <= 4 && children.every((c) => wordCount(c.text) <= 6 && !u.children.some((k) => k.level > c.level))) {
+          text = `${text.trim()} ${children.map((c) => plain(c.text)).join(', ')}`;
+          children = [];
+        }
+      }
+      return {
+        text,
+        children: joinRuns(nestGrandchildren(children), (c) => c.text, (t) => ({ text: t, kids: [] })).map(childOf),
+      };
+    });
     units = joinRuns(units, (u) => u.text, (t) => ({ text: t, children: [] }));
     const allTexts = units.flatMap((u) => [u.text, ...u.children.map(childText)]).map(norm);
     // Drop broken line-wrap tails ("The caudal cerebellum herniates through the"), caption-glued lowercase repeats,
-    // repeated diagram tokens ("Protrusion Protrusion"), and tiny un-childed lowercase exclamations ("with your bare hands!").
+    // repeated diagram tokens ("Protrusion Protrusion"), tiny rhetorical questions, and exclamation wraps.
     const cutStub = (u) => {
       const p = plain(u.text);
       const np = norm(p);
       if (/^(\w+)\s+\1$/i.test(p)) return true;
+      if (!u.children.length && RHETORICAL_Q_RE.test(p)) return true;
       if (/^[a-z]/.test(p) && !u.children.length) {
         if (CUT_TAIL_RE.test(p) && allTexts.some((t) => t.length > np.length + 6 && t.includes(np))) return true;
         if (np.length >= 28 && allTexts.some((t) => t !== np && t.length < np.length && np.endsWith(t) && t.length >= 20)) return true;
         if (wordCount(p) <= 4 && /!$/.test(p)) return true;
         if (wordCount(p) <= 2 && allTexts.some((t) => t !== np && np.split(' ').every((w) => w.length >= 4 && t.includes(w)))) return true;
+        if (/^(?:we|you|they|it|this|that|so|and|but|or|because|since|as|if|when)\s/i.test(p)) return true;
       }
+      // Also drop caption strings starting lowercase that run straight into a Capitalized caption sentence ("foramen magnum The caudal cerebellum...").
+      if (/^[a-z]+(?:\s+[a-z]+){0,3}\s+The\s+[a-z]+\s+\w+\s+through\b/.test(p)) return true;
       return false;
     };
     const fresh = units.filter((u) => !seen.has(norm(u.text)) && !cutStub(u));
@@ -218,16 +352,16 @@
     const steps = fresh.filter((u) => /^\d{1,2}[.)]\s/.test(plain(u.text))).length;
     const cap = steps >= 3 ? Math.max(MAX_UNITS, Math.min(steps, MAX_STEPS)) : MAX_UNITS;
     const show = new Set(fresh.filter(fits).slice(0, cap));
-    // Format outline list items cleanly: collapse empty trailing-colon child labels ("Albendazole:", "ruminants:"),
-    // fold short parent/epithet pairs (e.g. "Genomospecies" + 2 species words), and capitalize standalone bullets
-    // without touching bold markdown openers or binomial species epithets.
-    const capBullet = (s) => String(s || '').replace(/^(\*\*)?([a-z])/, (_, b, c) => `${b || ''}${c.toUpperCase()}`);
+    // Format outline list items cleanly: collapse nested child headings/labels into readable string entries so every child
+    // stays a flat string, and capitalize standalone bullets without touching bold markdown openers or species epithets.
+    const capBullet = (s) => cleanBold(s).replace(/^(\*\*)?([a-z])/, (_, b, c) => `${b || ''}${c.toUpperCase()}`);
     const mergeColonChild = (c) => {
       if (typeof c === 'string') return capBullet(c.replace(/,$/, ''));
-      if (c.children && c.children.length && /:\s*$/.test(plain(c.text))) {
-        return capBullet(`${plain(c.text)} ${c.children.map((x) => plain(x)).join('; ')}`);
+      if (c.children && c.children.length) {
+        const head = plain(c.text).replace(/:\s*$/, '');
+        return capBullet(`${head}: ${c.children.map((x) => plain(x)).join('; ')}`);
       }
-      return { ...c, text: capBullet(c.text), children: (c.children || []).map((x) => capBullet(String(x || ''))) };
+      return capBullet(String(c.text || '').replace(/,$/, ''));
     };
     const foldShortEpithets = (u) => {
       if (u.children.length >= 2 && u.children.every((c) => typeof c === 'string' && wordCount(c) <= 2 && /^[a-z]/.test(plain(c)))) {
@@ -241,16 +375,24 @@
     const shape = (rawUnit) => {
       const u = foldShortEpithets(rawUnit);
       seen.add(norm(u.text));
-      const rawKids = u.children.map(mergeColonChild).filter((c) => !seen.has(norm(childText(c))));
-      rawKids.forEach((c) => seen.add(norm(childText(c))));
-      return { text: u.text.replace(/,$/, ''), children: rawKids.slice(0, MAX_CHILDREN), more: rawKids.slice(MAX_CHILDREN) };
+      // Deduplicate children only within this parent unit so sibling groups keep their own rules ("Group 3: Isolated...").
+      const unitSeen = new Set([norm(u.text)]);
+      const rawKids = u.children.map(mergeColonChild).filter((c) => {
+        const k = norm(childText(c));
+        if (!k || unitSeen.has(k)) return false;
+        unitSeen.add(k);
+        return true;
+      });
+      return { text: cleanBold(u.text).replace(/,$/, ''), children: rawKids.slice(0, MAX_CHILDREN), more: rawKids.slice(MAX_CHILDREN) };
     };
     const brokenScrap = (u) => {
       const p = plain(u.text);
-      return !u.children.length && (CUT_TAIL_RE.test(p) || (/^[a-z]/.test(p) && wordCount(p) <= 5));
+      if (CUT_TAIL_RE.test(p)) return true;
+      if (/^[a-z]/.test(p) && (wordCount(p) <= 5 || !u.children.length)) return true;
+      return /^(?:clinical\s+signs\s+appear!?|this\s+is\s+the\b|\(\d+\s*$)/i.test(p);
     };
     const shown = fresh.filter((u) => show.has(u)).map(shape);
-    const more = fresh.filter((u) => !show.has(u) && !brokenScrap(u) && !/^\*\*(?:This is the|clinical signs appear!)\*\*|\(\d+$/.test(plain(u.text))).map(shape);
+    const more = fresh.filter((u) => !show.has(u) && !brokenScrap(u)).map(shape);
     return { shown, more };
   }
 
@@ -265,11 +407,11 @@
     return new Set([...counts].filter(([, n]) => n >= FURNITURE_SLIDES).map(([k]) => k));
   }
 
-  /** Table cells without a web address or a badge that extraction ran into them. */
+  /** Table cells without a web address, leading bullet dots, or a badge that extraction ran into them. */
   function cleanTable(table, furniture) {
     if (!table) return table;
     const strip = (c) => {
-      let t = String(c || '').replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ');
+      let t = String(c || '').replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ').replace(/^\s*[•·▪◦‣]\s*/g, '');
       furniture.forEach((f) => {
         const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[\\s\\W]+');
         t = t.replace(new RegExp(`(^|\\s)${esc}(?=\\s|$)`, 'i'), ' ');
@@ -279,12 +421,22 @@
     return { ...table, rows: table.rows.map((r) => r.map(strip)) };
   }
 
-  function slideEntry(slide, raw, seen, furniture = new Set(), seenTables = new Set()) {
+  /** True when two tables share >= 80% of their normalized cell strings (catches 1-char spelling variants). */
+  function sameTable(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    const ca = a.flat().map(norm).filter(Boolean);
+    const cb = b.flat().map(norm).filter(Boolean);
+    if (!ca.length || ca.length !== cb.length) return false;
+    let same = 0;
+    for (let i = 0; i < ca.length; i++) if (ca[i] === cb[i]) same++;
+    return same / ca.length >= 0.8;
+  }
+
+  function slideEntry(slide, raw, seen, furniture = new Set(), seenTables = []) {
     let table = cleanTable(tableOf(raw, slide), furniture);
     if (table && table.rows && table.rows.length >= 2) {
-      const sig = table.rows.map((r) => r.map(norm).join('|')).join('||');
-      if (seenTables.has(sig)) table = null;
-      else seenTables.add(sig);
+      if (seenTables.some((prev) => sameTable(prev, table.rows))) table = null;
+      else seenTables.push(table.rows);
     }
     const read = readSlide(raw, slide);
     const picked = table && table.fromBullets ? { shown: [], more: [] } : pickBullets(raw, slide, seen, read, furniture);
@@ -293,7 +445,7 @@
     const qa = (slide.qa || []).filter((q) => q.question && q.answer).map((q) => ({ question: q.question, answer: q.answer }));
     const pages = Array.isArray(raw && raw.pages) && raw.pages.length ? raw.pages : [slide.slideNumber];
     const held = picked.more.reduce((n, b) => n + 1 + b.children.length + b.more.length, 0) + picked.shown.reduce((n, b) => n + b.more.length, 0);
-    const entryTitle = slide.statement ? slide.title : (slide.displayTitle || read.title || slide.title);
+    const entryTitle = cleanBold(slide.statement ? slide.title : (slide.displayTitle || read.title || slide.title));
     return { page: Math.max(...pages.filter(Number.isFinite), slide.slideNumber), slide: slide.slideNumber, title: entryTitle, bullets: picked.shown, more: picked.more, held, table, qa };
   }
 
@@ -322,21 +474,23 @@
       const nodes = su().nodesOf(rawBy.get(s.slideNumber), s).filter((n) => !n.isAnnotation);
       const asks = nodes.some((n) => /\?/.test(n.text));
       let question = null;
+      const cleanPart = (p) => cleanBold(p.replace(/^\s*[•·▪◦‣]\s*/, ''));
       for (const n of nodes) {
         const parts = String(n.text).split(/(?<=\?(?:\*\*)?)\s+(?=\S)/);
         for (const part of parts) {
-          const key = norm(part);
+          const cleaned = cleanPart(part);
+          const key = norm(cleaned);
           if (!key || su().lineNoise({ text: part }, 0)) continue;
-          if (/^(?:learning\s+)?(?:objectives?|targets?)\b/i.test(plain(part))) continue;
+          if (/^(?:learning\s+)?(?:objectives?|targets?)\b/i.test(plain(cleaned))) continue;
           // A line worded as a question ("Why is it “Lyme disease” ...") is never the answer to the one above
-          if (asks && !/\?\s*$/.test(plain(part)) && QUESTION_WORD_RE.test(plain(part))) { question = null; continue; }
-          if (asks && !/\?\s*$/.test(plain(part))) {
-            if (question && !seen.has(`a ${key}`)) { seen.add(`a ${key}`); question.answers.push(part.trim()); }
+          if (asks && !/\?\s*$/.test(plain(cleaned)) && QUESTION_WORD_RE.test(plain(cleaned))) { question = null; continue; }
+          if (asks && !/\?\s*$/.test(plain(cleaned))) {
+            if (question && !seen.has(`a ${key}`)) { seen.add(`a ${key}`); question.answers.push(cleaned); }
             continue;
           }
-          if (seen.has(key) || wordCount(part) < 3) { question = out.find((c) => norm(c.text) === key) || null; continue; }
+          if (seen.has(key) || wordCount(cleaned) < 3) { question = out.find((c) => norm(c.text) === key) || null; continue; }
           seen.add(key);
-          question = { text: part.replace(/^\s*[•·▪◦‣]\s*/, ''), page: s.slideNumber, answers: [] };
+          question = { text: cleaned, page: s.slideNumber, answers: [] };
           out.push(question);
         }
       }
@@ -388,7 +542,7 @@
     const grouped = dep('deckSections', './deck-sections.js').group(titled);
     const covers = coversOf(grouped.covers, rawBy);
     const furniture = furnitureOf(rawSlides);
-    const seenTables = new Set();
+    const seenTables = [];
     const sections = grouped.sections.map((sec) => ({
       title: sec.title,
       page: sec.page,

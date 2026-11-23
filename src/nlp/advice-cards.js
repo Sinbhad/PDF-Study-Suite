@@ -35,8 +35,10 @@
   // (The subject is matched lazily: the verb is the first word in -s after it.)
   const STATEMENT_RE = /^((?:An?|The)\s+(?:[A-Za-z$=][\w$=-]*\s+){0,3}?[a-z][\w-]*)\s+((?!is\b|has\b|was\b|does\b)[a-z]{3,}s)\s+(.+)$/;
   const NOT_A_VERB_RE = /(?:ss|us|is|ics|ous)$/;
-  // The note speaks about the page ("this paragraph", "read on") or the reader's feelings: nothing to recall.
-  const LEANS_RE = /\b(?:this|that|these|those|above|below|following|preceding)\s+(?:paragraph|section|chapter|figure|table|example|page|code)\b|\bmight\s+have\s+trouble\b|\byou\s+might\b/i;
+  // The note speaks about the page ("this paragraph", "read on"), the reader's feelings, or concrete toy quantities.
+  const LEANS_RE = /\b(?:this|that|these|those|above|below|following|preceding)\s+(?:paragraph|section|chapter|figure|table|example|page|code)\b|\bmight\s+have\s+trouble\b|\byou\s+might\b|\bencounter\s+the\s+match\b|\b(?:two|three|four|five|six|seven|eight|nine|ten)\s+elements?\b/i;
+  const VAGUE_STATEMENT_VERB_RE = /^(?:allows?|provides?|offers?|supports?)$/i;
+  const TRIVIAL_PREP_BACK_RE = /^(?:for|in|on|at|to|by|of|with)\s+/i;
 
   const plain = (s) => String(s || '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
   const words = (s) => plain(s).split(/\s+/).filter(Boolean);
@@ -53,8 +55,11 @@
   }
 
   function shaped(front, back, form) {
-    if (words(front).length < MIN_PART_WORDS || words(back).length < MIN_PART_WORDS) return null;
-    return { front, back: strip(back), form };
+    const cleanBack = strip(back);
+    if (words(front).length < MIN_PART_WORDS || words(cleanBack).length < MIN_PART_WORDS) return null;
+    if (LEANS_RE.test(`${front} ${cleanBack}`)) return null;
+    if (words(cleanBack).length <= 2 && TRIVIAL_PREP_BACK_RE.test(cleanBack)) return null;
+    return { front, back: cleanBack, form };
   }
 
   function fromSentence(s, next) {
@@ -83,7 +88,7 @@
     const t = strip(s);
     if (/\?$/.test(plain(s)) || LEANS_RE.test(t) || words(t).length > MAX_WORDS) return null;
     const m = t.match(STATEMENT_RE);
-    return m && !NOT_A_VERB_RE.test(m[2]) && !/,/.test(m[1]) ? shaped(`${m[1]} ${m[2]} …`, m[3], 'statement') : null;
+    return m && !NOT_A_VERB_RE.test(m[2]) && !VAGUE_STATEMENT_VERB_RE.test(m[2]) && !/,/.test(m[1]) ? shaped(`${m[1]} ${m[2]} …`, m[3], 'statement') : null;
   }
 
   /** "Do not use X to Y. Use Z instead." is one piece of advice in two sentences. */

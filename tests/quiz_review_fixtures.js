@@ -134,8 +134,11 @@ check('condition-definition card keeps its "When is ..." prompt instead of "Defi
 // 6. Stems: extraction debris and worked-example talk are refused; a run-in heading is cut off.
 const N = S.stemNoise;
 const debris = ['While the key is nice, some editors use tab separa- tion for alignment.', 'A(n) relation is in 2NF if and only if $it is in 1NF$ and more.',
-  'Error You cannot compare a word to a number.', 'Data limits 5NF, XY/NF XY/NF: make every rule follow from keys.', 'Tion are called tuples in this book.'];
+  'Error You cannot compare a word to a number.', 'Data limits 5NF, XY/NF XY/NF: make every rule follow from keys.', 'Tion are called tuples in this book.',
+  'What is the the most helpful diagnostic for lavage?'];
 check('extraction debris is recognised', debris.every((s) => N.hasExtractionDebris(s)), debris.filter((s) => !N.hasExtractionDebris(s)).join(' | '));
+check('valid repeated words (species, grammar, logic keywords, table cells) are not flagged',
+  ['Streptococcus equi equi', 'We see that that rule holds.', 'He had had fever for two days.', 'Evaluate AND and OR or gates.', 'Row 0 X X'].every((s) => !N.hasExtractionDebris(s)));
 check('a dash after a label is not debris', !N.hasExtractionDebris('Mild signs- let it run its course with rest.'));
 const talk = ['Further, if we assign the order to a buyer, we would add four rows.', 'In the earlier example, the key is not part of the table.', 'Because vals is an array, each vals[i] is a number.'];
 check('worked-example talk is recognised', talk.every((s) => N.isExampleTalk(s)), talk.filter((s) => !N.isExampleTalk(s)).join(' | '));
@@ -188,6 +191,17 @@ check('lint: option_kind_of_answer', lint(R.lintOptionKindOfAnswer, { type: 'clo
 check('lint: pseudo_term', lint(R.lintPseudoTerm, { type: 'cloze', question: 'Complete the statement:\n"Perhaps the most ________ is a missing bound."', answer: 'common error' }));
 check('lint: clean questions pass', !R.REVIEW_LINTS.some((fn) => fn({ type: 'cloze', question: 'Complete the statement:\n"A ________ is a variable that is incremented on every pass of a loop."',
   options: ['counter', 'sentinel', 'flag'], answer: 'counter' }, R.buildReviewIndex(BOOK))));
+
+const qaAsm = require('../src/nlp/quiz-assembly.js');
+const ruleSet = qaAsm.createSet(5, {});
+const r1 = { type: 'multiple_choice', badge: 'Worked • Algebra', question: 'Simplify $x + \\bar{x}y$.', options: ['Consensus theorem', 'Absorption law', 'Idempotent law', 'Annulment law'], answer: 'Consensus theorem', ruleFamily: 'alg|x+xbar y', source: 'r1' };
+const r2 = { type: 'multiple_choice', badge: 'Worked • Apply', question: 'Which rule simplifies $x + \\bar{x}y$?', options: ['$x + y$', '$xy$', '$x$', '$y$'], answer: '$x + y$', ruleFamily: 'alg|x+xbar y', source: 'r2' };
+check('assembly: ruleFamily prevents two worked forms of one identity in the same set', ruleSet.accept(r1) && !ruleSet.accept(r2));
+
+const borrowQuiz = [{ type: 'true_false', question: 'True or False: X.', answer: 'False', source: 'Borrowed fact from text.', shows: 'Other line.' }];
+const borrowTest = qaAsm.createSet(5, { avoid: borrowQuiz });
+check('assembly: avoidSources blocks borrowed-True/False statement even when reused from Quiz',
+  borrowTest.refusal({ type: 'true_false', question: 'True or False: Y.', answer: 'False', source: 'Borrowed fact from text.' }) === 'asked elsewhere');
 
 console.log(failures ? `\n${failures} quiz-review fixture(s) FAILED` : '\nAll quiz-review fixtures passed');
 process.exit(failures ? 1 : 0);

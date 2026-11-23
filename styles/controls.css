@@ -15,11 +15,12 @@
 .btn[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
 .btn:disabled, .chip:disabled, .btn-link:disabled { opacity: 0.5; }
 
-.btn-link, .page-jump {
+.btn-link, .page-jump, .note-link {
   color: var(--primary); font: 600 var(--fs-sm)/1.3 var(--font-ui); text-decoration: underline;
-  text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color var(--ease);
+  text-decoration-color: transparent; text-underline-offset: 3px; text-underline-position: from-font;
+  text-decoration-thickness: from-font; transition: text-decoration-color var(--ease);
 }
-.btn-link:hover:not(:disabled), .page-jump:hover { text-decoration-color: currentColor; }
+.btn-link:hover:not(:disabled), .page-jump:hover, .note-link:hover:not(:disabled) { text-decoration-color: currentColor; }
 /* Page and slide links sit in running text but still give a 24px target */
 .page-jump { display: inline-flex; align-items: center; min-height: 24px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -139,3 +140,7 @@
 /* A formula in a cell stays on one line; on a narrow screen the table scrolls sideways instead */
 .data-table td .math-inline { flex-wrap: nowrap; max-width: none; }
 .data-table tbody tr:last-child td, .data-table tbody tr:last-child th { border-bottom: 0; }
+
+@media (max-width: 600px) {
+  .input { font-size: 1rem; }
+}

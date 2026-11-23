@@ -56,6 +56,7 @@
     const { engine, post, segmenter } = deps;
     const prep = deps.prep || PDFStudy.hwPagePrep || (typeof require === 'function' ? require('./page-prep.js') : null);
     const upright = deps.upright || PDFStudy.hwUpright || (typeof require === 'function' ? require('./upright.js') : null);
+    const strokeDetect = deps.strokeDetect || PDFStudy.hwStrokeDetect || (typeof require === 'function' ? require('./stroke-detect.js') : null);
     const cancelled = new Set();
     const active = new Set(); // jobs in flight: a cancel for any other job is ignored, so nothing lingers
     let info = null;
@@ -121,6 +122,48 @@
 
     const byPpocr = (r) => Object.assign(r, { stats: Object.assign({}, r.stats, { engine: 'ppocr' }) });
 
+    const byRegCache = new WeakMap();
+    function strokesByRegion(p) {
+      if (!p || !p.comps || !p.owner || !p.regionOf) return null;
+      let map = byRegCache.get(p);
+      if (map) return map;
+      map = new Map();
+      for (let k = 0; k < p.comps.length; k++) {
+        const c = p.comps[k];
+        if (!c || c.keep === false || p.owner[k] < 0) continue;
+        const own = p.owner[k];
+        if (!map.has(own)) map.set(own, []);
+        map.get(own).push(c);
+      }
+      byRegCache.set(p, map);
+      return map;
+    }
+
+    /** Classify a region via stroke-detect when real page-prep strokes are available; null otherwise. */
+    function classifyStrokes(p, box, grayW, grayH) {
+      if (!strokeDetect || typeof strokeDetect.classifyRegion !== 'function') return null;
+      const map = strokesByRegion(p);
+      if (!map) return null;
+      const idx = p.regionOf.get(upright.keyOf(box));
+      if (idx === undefined) return null;
+      const strokes = map.get(idx) || [];
+      const grayObj = p.flat && grayW > 0 && grayH > 0 ? { data: p.flat, w: grayW, h: grayH } : null;
+      return strokeDetect.classifyRegion(strokes, grayObj, box);
+    }
+
+    /** True when a region on a non-printed page is non-text line art or residual small printed margin metadata. */
+    function skipNonHandwriting(p, box, viewW, viewH) {
+      if (!p || p.printed) return null;
+      const cls = classifyStrokes(p, box, viewW, viewH);
+      if (!cls) return null;
+      if (cls.diagram) return { text: '', confidence: 0, kind: 'picture' };
+      const inMargin = viewH > 0 && (box.y + box.h <= 0.3 * viewH || box.y >= 0.7 * viewH);
+      if (cls.print && inMargin && cls.size > 0 && p.medH > 0 && cls.size <= 0.6 * p.medH) {
+        return { text: '', confidence: 0, kind: 'text' };
+      }
+      return null;
+    }
+
     /** One piece: PP-OCR alone (`pp`), or the handwriting model with a PP-OCR second opinion when it is unsure. */
     async function readPiece(engineInfo, pp, crop, kind) {
       if (pp) return byPpocr(await recogniseRegion(pp, crop, kind, canvas));
@@ -156,7 +199,11 @@
         upright: msg.upright === true,
         plan: prep.plan,
         crop: prep.cropFor,
-        read: canRead ? async (crop, p, box) => readPiece(engineInfo, await ppFor(p), crop, segmenter.classifyRegion(p.bin, box, p.medH)) : null,
+        read: canRead ? async (crop, p, box) => {
+          const skipRes = skipNonHandwriting(p, box, (p.bin && p.bin.w) || width, (p.bin && p.bin.h) || height);
+          if (skipRes) return skipRes;
+          return readPiece(engineInfo, await ppFor(p), crop, segmenter.classifyRegion(p.bin, box, p.medH));
+        } : null,
         skip: overfull,
         stopped: () => cancelled.has(jobId),
       });
@@ -186,8 +233,9 @@
           // a box with room for two characters at most is not read (PP-OCR pages only: see MIN_READ_ASPECT)
           const tiny = !early && !!pp && reg.box.w < MIN_READ_ASPECT * reg.box.h;
           if (tiny) unreadTiny++;
-          const crop = early || tiny ? null : prep.cropFor(plan, view.gray, view.width, view.height, reg.box); // soft gray, dark ink on white
-          const rec = early || (tiny ? NOT_READ : await readPiece(engineInfo, pp, crop, guess));
+          const skipped = !early && !tiny ? skipNonHandwriting(plan, reg.box, view.width, view.height) : null;
+          const crop = early || tiny || skipped ? null : prep.cropFor(plan, view.gray, view.width, view.height, reg.box); // soft gray, dark ink on white
+          const rec = early || skipped || (tiny ? NOT_READ : await readPiece(engineInfo, pp, crop, guess));
           const region = { id, kind: rec.kind || guess, box, text: rec.text, confidence: rec.confidence, source };
           // on a turned page `box` is the page rectangle around the sloping piece; `size` is the piece itself
           if (view.frame) region.size = { w: reg.box.w, h: reg.box.h };

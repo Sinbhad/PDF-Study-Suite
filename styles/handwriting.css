@@ -32,6 +32,7 @@ dialog.hw-check::backdrop { background: var(--scrim); }
 /* Page image. The page is white paper in both themes, so its marks keep the light theme's colours. */
 .hw-image { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
 .hw-image-bar { position: static; flex: 0 0 auto; justify-content: flex-start; }
+.hw-crop-btn { margin-left: auto; }
 .hw-zoom-label { min-width: 3.2em; text-align: center; }
 .hw-strip, .hw-strip-count, .hw-whole-btn { display: none; }
 .hw-page-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--sp-5); touch-action: none; cursor: grab; }
@@ -114,6 +115,7 @@ dialog.hw-check::backdrop { background: var(--scrim); }
   .hw-strip-count, .hw-whole-btn { display: inline-flex; }
   .hw-strip-count { margin-right: auto; }
   .hw-image-bar { padding: var(--sp-1) var(--sp-3); }
+  .hw-crop-btn { margin-left: 0; }
   .hw-zoom, .hw-page-scroll { display: none; }
   .hw-image.is-whole { height: 50dvh; }
   .hw-image.is-whole .hw-strip { display: none; }
@@ -130,4 +132,5 @@ dialog.hw-check::backdrop { background: var(--scrim); }
 
 @media (max-width: 600px) {
   .hw-notice { margin: var(--sp-3) var(--sp-4) 0; }
+  .hw-input, .hw-type-area { font-size: 1rem; }
 }

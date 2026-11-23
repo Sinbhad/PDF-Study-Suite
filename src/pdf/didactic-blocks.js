@@ -35,6 +35,19 @@
     return getHeadings().matchHeading(plain, line, bodySize);
   }
 
+  /** Recognizes unbolded feature-box titles (e.g. "Computing & Society 7.1 ...") set clearly above body size. */
+  function matchFeatureLabel(line, bodySize) {
+    if (!line || line.isMargin || line.isCode) return null;
+    const lb = getEnds();
+    if (!lb || !lb.parseLabel) return null;
+    const plain = String(line.text || line.cleanText || '').replace(/\*\*/g, '').trim();
+    const label = lb.parseLabel(plain);
+    if (!label || label.kind !== 'sidebar') return null;
+    if (!bodySize || !line.fontSize || line.fontSize < bodySize * 1.12) return null;
+    if (label.rest && !/^[A-Z]/.test(label.rest)) return null;
+    return label;
+  }
+
   /** proseX0: smallest x0 of the last few ordinary text lines before the heading on this page (or null). */
   function start(heading, line, page, proseX0, pageTitle) {
     const title =
@@ -58,14 +71,28 @@
       formulas: [],
       listLines: 0,
       mathLines: heading.inlineBody && heading.inlineBody.includes('$') ? 1 : 0,
+      startTop: line.topY,
       lastTop: line.topY,
       lastBottom: line.bottomY,
+      lastCol: line.column,
+      colTopY: null,
       lastPage: page.pageNumber,
       clip: Number.isFinite(line.topY)
         ? { page: page.pageNumber, top: line.topY, bottom: line.bottomY, left: line.x0, right: line.x1 }
         : null,
     };
     return blk;
+  }
+
+  /** True when `line` sits in an unrelated higher-Y column or margin icon strip on the block's opening page. */
+  function isHigherRegionInterlude(block, line, page) {
+    if (!block || block.kind !== 'sidebar' || page.pageNumber !== block.pageNumber) return false;
+    if (!Number.isFinite(line.bottomY) || !Number.isFinite(block.startTop)) return false;
+    if (line.column !== undefined && block.headLine && line.column !== block.headLine.column) {
+      if (line.bottomY < block.startTop - 4) return true;
+      if (line.x1 <= 135 && block.headLine.x0 >= 95 && line.bottomY < block.startTop + 20) return true;
+    }
+    return false;
   }
 
   /** Absorbs a wrapped 2nd bold heading line into `block.title` + `block.clip` when present. */
@@ -87,7 +114,18 @@
   /** True when `line` is no longer part of the block (call before add). */
   function ends(block, line, plain, page) {
     if (line.isMargin) return true;
-    if (block.labeled) return getEnds().endsLabeled(block, line, plain, page);
+    if (block.labeled) {
+      // Multi-column boxed sidebars (e.g. Computing & Society across pages) advance from column top to column top
+      if (block.kind === 'sidebar' && page.pageNumber === block.lastPage && block.lastCol !== undefined &&
+        line.column !== undefined && line.column !== block.lastCol && !line.isBold &&
+        (line.fontSize || 10) <= (block.firstBodySize || 10) + 0.6 && Number.isFinite(line.topY) &&
+        Number.isFinite(block.colTopY) && Math.abs(line.topY - block.colTopY) <= (line.fontSize || 10) * 3) {
+        block.lastTop = line.topY;
+        block.lastBottom = line.bottomY;
+        block.lastCol = line.column;
+      }
+      return getEnds().endsLabeled(block, line, plain, page);
+    }
     if (BLOCK_END_RE.test(plain) || block.bodyLines.length >= MAX_BODY_LINES) return true;
     const samePage = page.pageNumber === block.pageNumber;
     if (!samePage && (block.boxed || block.inlineStatement)) return true;
@@ -119,16 +157,20 @@
       block.boxLeft = Math.min(block.headLine.x0, line.x0);
       block.boxed = block.proseX0 !== null && block.boxLeft > block.proseX0 + 4;
     }
+    const prevPage = block.lastPage;
     if (page.pageNumber === block.pageNumber && block.clip && Number.isFinite(line.bottomY)) {
       block.clip.bottom = Math.max(block.clip.bottom, line.bottomY);
       if (Number.isFinite(line.x0)) block.clip.left = Math.min(block.clip.left, line.x0);
       if (Number.isFinite(line.x1)) block.clip.right = Math.max(block.clip.right, line.x1);
       block.lastTop = line.topY;
       block.lastBottom = Math.max(block.lastBottom, line.bottomY);
+      block.lastCol = line.column;
     } else if (block.labeled && Number.isFinite(line.topY)) {
       // A labelled example or sidebar continues on the next page: measure gaps from its rows there
+      if (page.pageNumber !== prevPage || block.colTopY === null) block.colTopY = line.topY;
       block.lastTop = line.topY;
       block.lastBottom = line.bottomY;
+      block.lastCol = line.column;
     }
     getEnds().noteAdded(block, line, plain, page);
 
@@ -164,7 +206,7 @@
       !line.isCode &&
       line.fontSize &&
       block.headLine.fontSize &&
-      line.fontSize < block.headLine.fontSize * 0.75;
+      line.fontSize < block.headLine.fontSize * (block.kind === 'sidebar' ? 0.58 : 0.75);
 
     if ((plain.length >= 3 || hasTeX || line.isCode) && !tiny) {
       const kept = fmt.replace(/\*\*/g, '').trim();
@@ -182,6 +224,59 @@
     }
   }
 
+  const CURRENCY_PREFIX_RE = /^\$(\s*\d[\d,]*(?:\.\d+)?)(?=$|[\s,;:)!?.”’"'—–\-/]|\.(?![A-Za-z0-9$]))/;
+
+  function isLiteralCurrencyAt(s, i) {
+    if (i > 0 && s[i - 1] === '\\') return false;
+    if (!CURRENCY_PREFIX_RE.test(s.slice(i))) return false;
+    const nextDollar = s.indexOf('$', i + 1);
+    if (nextDollar === -1) return true;
+    const inner = s.slice(i + 1, nextDollar);
+    const afterNext = s[nextDollar + 1] || '';
+    if (/^\s/.test(inner)) return true;
+    if (/[\s+\-−×÷/=<>≤≥≠≈—–,(]$/.test(inner)) return true;
+    if (/^[A-Za-z0-9]/.test(afterNext)) return true;
+    return false;
+  }
+
+  /** Protects literal prose currency ($128, $12.80) while skipping real $...$ and $$...$$ math spans intact. */
+  function unwrapProseSafe(text, proseMod) {
+    const s = String(text || '');
+    const prose = proseMod || PDFStudy.mathProse || (typeof require === 'function' ? require('./math-prose.js') : null);
+    if (!prose || !s.includes('$')) return s;
+    let marker = '\u0007CUR';
+    while (s.includes(marker)) marker += '_';
+    let masked = '';
+    for (let i = 0; i < s.length;) {
+      if (s[i] !== '$') {
+        masked += s[i];
+        i += 1;
+        continue;
+      }
+      if (s[i + 1] === '$') {
+        const close = s.indexOf('$$', i + 2);
+        const end = close !== -1 ? close + 2 : i + 2;
+        masked += s.slice(i, end);
+        i = end;
+        continue;
+      }
+      if (isLiteralCurrencyAt(s, i)) {
+        masked += marker;
+        i += 1;
+        continue;
+      }
+      const close = s.indexOf('$', i + 1);
+      if (close !== -1) {
+        masked += s.slice(i, close + 1);
+        i = close + 1;
+      } else {
+        masked += '$';
+        i += 1;
+      }
+    }
+    return prose.unwrapProse(masked).split(marker).join('$');
+  }
+
   /** Builds the public block ({ category, title, body, formulas, pageNumber, clip?, bbox? }) or null. */
   function finalize(block, cleanText) {
     if (!block || !block.bodyLines.length) return null;
@@ -191,7 +286,7 @@
     const prose = (PDFStudy.mathProse || (typeof require === 'function' ? require('./math-prose.js') : null));
     const body = joined.split(NL)
       .map((l) => (cleanText ? cleanText(l) : l).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim())
-      .map((l) => (prose ? prose.unwrapProse(l) : l))
+      .map((l) => unwrapProseSafe(l, prose))
       .filter(Boolean).join(NL);
     if (body.length < 18 && !block.formulas.length) return null;
 
@@ -230,11 +325,14 @@
 
   PDFStudy.didacticBlocks = {
     matchHeading,
+    matchFeatureLabel,
+    isHigherRegionInterlude,
     extendHeading,
     start,
     ends,
     add,
     finalize,
+    unwrapProseSafe,
     MAX_BODY_LINES,
   };
   if (typeof module !== 'undefined' && module.exports) {

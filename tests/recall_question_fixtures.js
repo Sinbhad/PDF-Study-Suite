@@ -131,6 +131,19 @@ check('arrow: a parenthetical "cause of" note does not make a single arrow causa
 // 5. A contrast, a table cell, a badge under a sentence.
 r = ask(card(0, "Kell's type 1 vs type 2 — how do they differ?", '• type 1: fast\n• type 2: slow', 'list'), { slides: [] });
 check('contrast: both names in full', r && r.prompt === "How does Kell's type 1 differ from Kell's type 2?", show(r));
+const ellipSlide = slide(23, 'The most helpful diagnostic…', [['0', 'Lavage'], ['1', 'Cytology sample']]);
+const artSlide = slide(24, 'The prognosis', [['0', 'Mild case'], ['1', 'Guarded'], ['0', 'Severe case'], ['1', 'Poor']]);
+const artScope = { slides: [ellipSlide, artSlide], ctx: { repeated: new Set() } };
+const ellip = ask(card(23, 'The most helpful diagnostic… — Lavage', 'x'), artScope);
+check('casePrompt: trailing-ellipsis placeholder title is refused', ellip === null, show(ellip));
+const artHead = ask(card(24, 'The prognosis — Mild case', 'x'), artScope);
+check('casePrompt: strips leading article without "the the"', artHead && artHead.prompt === 'What is the prognosis for mild case?', show(artHead));
+const recallQMod = src('recall-questions.js');
+const spaced = recallQMod.candidates({
+  facts: [], counts: new Map(), recurs: () => false,
+  allCards: [{ front: "Kell's type 2", back: 'a chronic protrusion; Pressure→ gradual degeneration', sourceKind: 'definition', category: 'Definition', subject: "Kell's type 2", page: 5 }],
+});
+check('spaceArrows: normalizes stuck arrows in recall answers', spaced.length === 1 && spaced[0].answer === 'a chronic protrusion; Pressure → gradual degeneration', show(spaced[0]));
 const cell = (header, column, entity) => ({ table: { header, column, entity, key: 't1' } });
 check('table: both headers named', labels.cellPrompt(cell(['Assay', 'Sample'], 'Sample', 'Swab test')) === 'What is the sample for the assay "Swab test"?');
 check('table: an abbreviated header is not asked', labels.cellPrompt(cell(['Main.', 'Side.'], 'Side.', 'Carp')) === '');
@@ -215,6 +228,28 @@ check('lint: fact_repeat_any_form', lint(L.lintAnyFormRepeat, rv('Name the term:
 const crossed = L.lintCrossSetRepeats([typed('Type the missing term: "The ________ resets."', 'direct reset')],
   [{ ...rv('Name the term: "The ________ resets."', 'Direct reset'), review: true, source: 'x' }, rv('Define "pump".', 'A machine that moves water.')]);
 check('lint: review_same_form and a clean test question', crossed[0] && crossed[0].lint === 'review_same_form' && crossed[1] === null, JSON.stringify(crossed));
+
+src('option-sets.js');
+src('quiz-content.js');
+src('fact-statements.js');
+const rq = src('recall-questions.js');
+const deckCards = [
+  { front: 'Drug A', back: 'Target B cell', kind: 'concept', sourceKind: 'table', subject: 'Drug A', page: 25,
+    table: { header: ['Assay', 'Sample'], column: 'Sample', entity: 'PCR', row: ['PCR', 'Blood'], key: 'assay|sample' } },
+  { front: 'Pathogen X — Prevention', back: '• Keep barns dry\n• Vaccinate annually', kind: 'overview', sourceKind: 'label', subject: 'Pathogen X', page: 30 },
+  { front: 'What are the key points of "Pathogen X (Pathogenesis)"?', back: '• Entry via mucosa\n• Systemic spread', kind: 'overview', sourceKind: 'list', subject: 'Pathogen X', topic: 'Pathogen X (Pathogenesis)', page: 20 },
+];
+const deckSlides = [
+  { slideNumber: 20, title: 'Pathogen X (Pathogenesis)', bullets: ['Entry via mucosa', 'Systemic spread'],
+    nestedBullets: [{ level: 0, text: 'Entry via mucosa', bullet: true }, { level: 0, text: 'Systemic spread', bullet: true }] },
+  { slideNumber: 25, title: 'Diagnosis', bullets: [] },
+  { slideNumber: 30, title: 'Pathogen X', bullets: ['Prevention', 'Keep barns dry', 'Vaccinate annually'],
+    nestedBullets: [{ level: 0, text: 'Prevention', bullet: false }, { level: 1, text: 'Keep barns dry', bullet: true }, { level: 1, text: 'Vaccinate annually', bullet: true }] },
+];
+const orderedDeckRecall = rq.candidates({ isDeck: true, facts: [], allCards: deckCards, slides: deckSlides, ctx: { deck: true } });
+check('recall: deck conceptual list/label cards precede table recalls in slide page order',
+  orderedDeckRecall.length === 3 && orderedDeckRecall[0].page === 20 && orderedDeckRecall[1].page === 30 && orderedDeckRecall[2].page === 25,
+  orderedDeckRecall.map((q) => `${q.page}:${q.question}`).join(' | '));
 
 console.log(`recall_question_fixtures: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

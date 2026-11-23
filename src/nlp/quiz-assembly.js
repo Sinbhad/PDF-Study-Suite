@@ -48,12 +48,18 @@
     return nl >= 0 ? text.slice(nl + 1) : text;
   }
 
+  const NUM_WORDS = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']);
+
   /** Content words of the fact a question tests: its stem with the blank filled in, plus a term answer. */
   function factWords(q) {
-    const body = stemBody(q).replace(/\s*\(\d+\s+points?\)\.?$/i, '');
+    const body = stemBody(q)
+      .replace(/^Define\s+"([^"]+)"\.?$/i, '$1')
+      .replace(/:\s*type\s+the\s+[^.]+?\s+with\s+its\s+unit\.?$/i, '')
+      .replace(/\s*\(\d+\s+points?\)\.?$/i, '');
     const answer = q.type === 'true_false' ? '' : String(q.answer || '');
     const text = /_{4,}/.test(body) ? body.replace(/_{4,}/, answer) : `${body} ${answer}`;
-    return new Set(qf().contentStems(text));
+    const noMarkers = [...String(text || '').toLowerCase().matchAll(/\bno\s+([a-z]{3,})\b/g)].map((m) => `no_${m[1]}`);
+    return new Set([...qf().contentStems(text).filter((w) => !NUM_WORDS.has(w)), ...noMarkers]);
   }
 
   function sameFact(a, b) {
@@ -89,7 +95,10 @@
     // ("Commutative law (identity 10) (p. 66)" is the answer "commutative law")
     const answer = String(q.answer || '').replace(CITATION_RE, '').replace(/(?:\s*\([^)]*\d[^)]*\))+\s*$/, '').trim();
     if (q.type === 'true_false' || !answer || (q.type === 'reveal' && /\n/.test(answer))) return '';
-    if (mt().isFormula(answer)) return `f:${mt().formulaKey(answer)}`;
+    if (mt().isFormula(answer)) {
+      const scalar = answer.replace(/^\$+|\$+$/g, '').trim();
+      return /^[01]$/.test(scalar) ? `t:${scalar}` : `f:${mt().formulaKey(answer)}`;
+    }
     if (answer.split(/\s+/).length > SHORT_ANSWER_WORDS) return '';
     return `t:${norm(answer).replace(/(?:es|s)\b/g, '')}`;
   }
@@ -161,7 +170,9 @@
     const avoid = opts.avoid || [];
     const avoidFacts = new Set(avoid.map((q) => q.factKey).filter(Boolean));
     const avoidSources = new Set(avoid.map((q) => norm(q.source)).filter(Boolean));
-    const avoidWords = avoid.map(factWords);
+    const avoidWordPairs = avoid.map((a) => ({ q: a, words: factWords(a) }));
+    const distinctNumericRow = (a, b) => isTyped(a) && isTyped(b) && a.form === 'number' && b.form === 'number'
+      && norm(a.answer) !== norm(b.answer) && norm(a.question) !== norm(b.question);
     // The same options again (another row of the same table column, the same statements reshuffled) show the
     // student what they have seen: refused like the same fact.
     const avoidOptions = new Set(avoid.map(optionKey).filter(Boolean));
@@ -186,7 +197,10 @@
       if (aKey && answers.has(aKey)) return 'same answer';
       if (oKey && optionSets.has(oKey)) return 'same options';
       if (statementDistractors(q).filter((o) => offered.has(o)).length > MAX_REPEATED_OPTIONS) return 'options offered before';
-      if (kept.some((k) => norm(k.question) === norm(q.question))) return 'same question';
+      const sameStem = (a, b) => (mt().hasMathToken(a) || mt().hasMathToken(b)
+        ? String(a || '').toLowerCase().replace(/\s+/g, ' ').trim() === String(b || '').toLowerCase().replace(/\s+/g, ' ').trim()
+        : norm(a) === norm(b));
+      if (kept.some((k) => sameStem(k.question, q.question))) return 'same question';
       // Two questions cut from one source sentence, or about one subject + predicate, test one fact,
       // however their wording differs.
       if (q.sourceKey && kept.some((k) => k.sourceKey === q.sourceKey)) return 'same source';
@@ -199,6 +213,7 @@
       // About one subject, even a short statement repeated with a word more is the same fact.
       if (q.subject && kept.some((k) => k.subject === q.subject && containedIn(words, factWords(k)))) return 'same subject fact';
       if (kept.some((k) => (isSelfGraded(q) || isSelfGraded(k)) && sameFormula(q, k))) return 'same formula';
+      if (q.ruleFamily && kept.some((k) => k.ruleFamily === q.ruleFamily)) return 'same formula';
       if (kept.some((k) => sameStatement(q, k))) return 'same sentence';
       // The cells of one table are one figure: a quiz recalls at most 2 cells; a full practice test (>= 20) may draw up to 4 (20%).
       const recallGroupCap = Number.isFinite(opts.maxPerRecallGroup) ? opts.maxPerRecallGroup : (max >= 20 ? 4 : MAX_PER_RECALL_GROUP);
@@ -211,13 +226,11 @@
         if (aKey && avoid.some((k) => answerKey(k) === aKey)) return 'asked elsewhere (answer)';
         if (avoid.some((k) => (isSelfGraded(q) || isSelfGraded(k)) && sameFormula(q, k))) return 'asked elsewhere (formula)';
         if (avoid.some((k) => sameStatement(q, k))) return 'asked elsewhere (sentence)';
-        // A False that borrows a statement tests whether it belongs to this subject: its own fact key says
-        // whether that was asked; a source sentence already asked in Quiz is never reused under the same source.
-        const borrowed = isSwap(q, 'False') && /\|not\|/.test(q.factKey || '');
+        // A source sentence or fact already asked in Quiz is never reused under the same words or source.
         if (sourceOf(q) && avoidSources.has(sourceOf(q))) return 'asked elsewhere';
-        // Refuse a borrowed False if quiz already asked the non-borrowed fact or already asked the exact same False pairing.
-        if (!borrowed && avoidWords.some((f) => sameFact(words, f))) return 'asked elsewhere (words)';
-        if (borrowed && avoid.some((k, idx) => k.answer === 'False' && sameFact(words, avoidWords[idx]))) return 'asked elsewhere (false claim)';
+        const borrowed = isSwap(q, 'False') && /\|not\|/.test(q.factKey || '');
+        if (!borrowed && avoidWordPairs.some(({ q: a, words: f }) => !distinctNumericRow(q, a) && sameFact(words, f))) return 'asked elsewhere (words)';
+        if (borrowed && avoidWordPairs.some(({ q: a, words: f }) => (a.type !== 'true_false' || a.answer === 'False') && sameFact(words, f))) return 'asked elsewhere (false claim)';
       }
       if (reviewOf.length) {
         // Another form asks another thing: the same answer, or the same question with other letters, is the same form
@@ -233,13 +246,17 @@
         const twins = reviewWords.filter(({ q: k, words: w }) => (q.factKey && k.factKey === q.factKey) ||
           (sourceOf(q) && sourceOf(k) === sourceOf(q)) || (owner && notOwner(k) === owner) ||
           sameFact(words, w) || (aKey && answerKey(k) === aKey));
+        if (oKey && q.badge === 'Multiple Choice • Table' && reviewWords.some(({ q: k }) => k.badge === 'Multiple Choice • Table' && optionKey(k) === oKey)) return 'same options as before';
         if (twins.some(({ q: k }) => sameForm(k))) return 'same form as before';
       }
       if (isExcluded(q, opts.excludeSources, opts.sourceKey)) return 'flagged source';
       if (isSelfGraded(q) && (opts.gradedOnly || kept.filter(isSelfGraded).length >= selfGradedRoom)) return 'self-graded';
       // True and False stay balanced: a True only joins a set that holds more Falses than Trues, so the set never
-      // teaches "sounds like the book, so True".
-      if (isTrueFalse(q, 'True') && kept.filter((k) => isTrueFalse(k, 'True')).length >= kept.filter((k) => isTrueFalse(k, 'False')).length) return 'more True than False';
+      // teaches "sounds like the book, so True". A copied sibling_swap True further needs a sibling_swap False first.
+      if (isTrueFalse(q, 'True')) {
+        if (kept.filter((k) => isTrueFalse(k, 'True')).length >= kept.filter((k) => isTrueFalse(k, 'False')).length) return 'more True than False';
+        if (isSwap(q, 'True') && !kept.some((k) => isSwap(k, 'False'))) return 'more True than False';
+      }
       // A set of mostly True/False asks little: they fill at most this share of a set of known length.
       if (q.type === 'true_false' && Number.isFinite(max) && kept.filter((k) => k.type === 'true_false').length >= Math.ceil(max * MAX_TRUE_FALSE_SHARE)) return 'enough True/False';
       return '';

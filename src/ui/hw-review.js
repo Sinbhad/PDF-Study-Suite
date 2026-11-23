@@ -64,6 +64,7 @@
   }
 
   function syncNotice(stats) {
+    watchImagePane();
     const box = byId('hwNotice');
     if (!box) return;
     const html = noticeHtml(currentStats(stats));
@@ -90,11 +91,50 @@
       t ? `Page ${p.pageNumber}: line ${d} of ${t} (${where})` : `Page ${p.pageNumber}: preparing (${where})`, 'Reading picture pages');
   }
 
+  let imageObserver = null;
+
+  function ensureCropButton() {
+    if (typeof document === 'undefined') return;
+    const dialog = byId('hwCheck');
+    const bar = dialog && dialog.querySelector('#hwImagePane .hw-image-bar');
+    if (!bar) return;
+    let btn = bar.querySelector('#hwCropCardBtn');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'hwCropCardBtn';
+      btn.className = 'btn btn-secondary btn-sm hw-crop-btn';
+      btn.textContent = 'Card from page area';
+      btn.title = 'Crop an area of this page into a flashcard';
+      btn.addEventListener('click', () => {
+        const st = PDFStudy.main && PDFStudy.main.appState;
+        const sess = PDFStudy.hwCheck && PDFStudy.hwCheck.session && PDFStudy.hwCheck.session();
+        const select = byId('hwPageSelect');
+        const pageNumber = (sess && sess.pageNumber) || (select && parseInt(select.value, 10)) || (st && st.currentReaderPage) || 1;
+        if (PDFStudy.cropCard) PDFStudy.cropCard.open({ pageNumber, opener: btn });
+      });
+      bar.appendChild(btn);
+    }
+    const st = PDFStudy.main && PDFStudy.main.appState;
+    btn.classList.toggle('hidden', !(st && st.parsedPdf && st.parsedPdf.pdfDoc));
+  }
+
+  function watchImagePane() {
+    if (imageObserver || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const pane = byId('hwImagePane');
+    if (!pane) return;
+    imageObserver = new MutationObserver(() => ensureCropButton());
+    imageObserver.observe(pane, { childList: true });
+    ensureCropButton();
+  }
+
   /** Opens "Check what was read". opts: { startPage?, opener? }. Returns false when no page was read. */
   function open(opts) {
     const o = opts || {};
     const opener = o.opener || (typeof document !== 'undefined' ? document.activeElement : null);
+    watchImagePane();
     const ok = Boolean(PDFStudy.hwCheck && PDFStudy.hwCheck.open({ startPage: o.startPage, opener }));
+    if (ok) ensureCropButton();
     if (!ok && PDFStudy.events && !(PDFStudy.hwCheck && PDFStudy.hwCheck.isOpen())) PDFStudy.events.setStatus('No text was read from pictures in this selection.');
     return ok;
   }

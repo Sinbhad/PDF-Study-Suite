@@ -308,5 +308,81 @@ const codeCards = code.fromScope({ text: CODE_TEXT, lines: null, startPage: 40 }
 check('code-cards: a family of three listings', codeCards.length === 3 && codeCards[0].rule.name === 'Counting' && /This loop counts the positive values/.test(codeCards[0].back), JSON.stringify(codeCards.map((c) => c.back)));
 check('code-cards: no family under an ordinary heading', code.fromScope({ text: CODE_TEXT.replace('Common Loop Algorithms', 'Arrays'), lines: null, startPage: 40 }).length === 0);
 
+// ---------------------------------------------------------------- sequential latches, DB relational, Java concepts, extra logic/sets
+const wqMod = require('../src/nlp/worked-questions.js');
+const wlMod = require('../src/nlp/worked-latches.js');
+const brMod = require('../src/nlp/branch-rules.js');
+const arMod = require('../src/nlp/array-rules.js');
+const weMod = require('../src/nlp/worked-expressions.js');
+const lfMod = require('../src/nlp/logic-forms.js');
+const srMod = require('../src/nlp/set-rules.js');
+
+const latchSampleText = `
+An SR latch from NOR gates has S = 1, R = 0 to set Q = 1, S = 0, R = 1 to reset Q = 0, and S = R = 1 produces an undefined state.
+With cross-coupled NAND gates, a 0 sets the set state while S' = R' = 0 causes an undefined state where both outputs are 0.
+The SR latch with a control input C gates S and R. To eliminate the undesirable undefined state, a D latch uses a control input C.
+A positive-edge-triggered D flip-flop uses a bubble outside for negative edge, multiplexer feedback avoids clock skew vs clock gating, and active-low direct set and direct reset initialize Q.
+`;
+const latchCards = wlMod.read({ text: latchSampleText, startPage: 12 });
+check('worked-latches: mines NOR, NAND, controlled, D, and FF rule cards', latchCards.length >= 6);
+const latchQs = wqMod.build(latchCards, { seed: 0, variant: 0 });
+check('worked-latches: builds >= 4 clean MC questions', latchQs.length >= 4 && latchQs.every((q) => q.options.length === 4 && q.options.includes(q.answer)));
+const latchTyped = wlMod.typed(latchCards, { seed: 0, variant: 0 });
+check('worked-latches: emits typed state-transition and bit-pair questions', latchTyped.length >= 2 && latchTyped.every((q) => q.type === 'typed' && Boolean(q.answer)));
+check('worked-latches: NOR next-state verification', wlMod.srNorNext(0, 1, 0).q === 1 && wlMod.srNorNext(1, 0, 1).q === 0 && wlMod.srNorNext(0, 1, 1).state === 'undefined');
+check('worked-latches: NAND active-low next-state verification', wlMod.srNandNext(0, 0, 1).q === 1 && wlMod.srNandNext(1, 0, 0).state === 'undefined');
+
+const dbRelText = `
+By the union rule, A -> B and A -> C give A -> (B, C). By the decomposition rule, (X, Y) -> Z does not split on the left.
+A determinant is unique in a relation only if it is a candidate key.
+First normal form (1NF) requires atomic cells; 2NF prohibits partial dependencies on composite keys.
+Third normal form (3NF) removes transitive dependencies; Boyce-Codd normal form (BCNF) requires every determinant to be a candidate key.
+Unnormalized relations suffer deletion anomaly, insertion anomaly, and update anomaly.
+`;
+const dbCards = weMod.readRelational({ text: dbRelText, startPage: 40 });
+check('worked-expressions: mines DB FD, key, normal form, and anomaly cards', dbCards.length >= 8);
+check('worked-expressions: classifyViolation detects 1NF/2NF/3NF/BCNF',
+  weMod.classifyViolation({ cols: ['A'], pk: ['A'], candidateKeys: [['A']], multivalued: true, fds: [] }) === '1NF' &&
+  weMod.classifyViolation({ cols: ['A', 'B', 'C'], pk: ['A', 'B'], candidateKeys: [['A', 'B']], multivalued: false, fds: [{ det: ['B'], dep: ['C'] }] }) === '2NF' &&
+  weMod.classifyViolation({ cols: ['A', 'B', 'C'], pk: ['A'], candidateKeys: [['A']], multivalued: false, fds: [{ det: ['B'], dep: ['C'] }] }) === '3NF' &&
+  weMod.classifyViolation({ cols: ['S', 'M', 'A'], pk: ['S', 'M'], candidateKeys: [['S', 'M'], ['S', 'A']], multivalued: false, fds: [{ det: ['A'], dep: ['M'] }] }) === 'BCNF');
+const dbQs = wqMod.build(dbCards, { seed: 0, variant: 0 });
+check('worked-expressions: DB MCQs avoid 1NF/2NF bare option collision and long distractors',
+  dbQs.length >= 6 && dbQs.every((q) => q.options.length === 4 && !q.options.includes('Referential integrity violation')));
+
+const javaBranchText = `
+Never use == to compare strings; call .equals() instead. compareTo checks lexicographic order.
+A null reference differs from an empty string "" tested via == null.
+A semicolon after the if (c); creates a do-nothing statement.
+Compare floating-point values using Math.abs(x - y) <= EPSILON.
+`;
+const javaArrText = `
+Valid indices run 0 <= i && i < values.length; length has no parentheses.
+Arrays.copyOf(arr, arr.length) allocates an independent copy instead of an alias reference.
+The enhanced for loop does not allow you to modify array elements.
+Allocating new BankAccount[5] leaves null references until elements are constructed.
+`;
+const jbCards = brMod.readConcepts({ text: javaBranchText, startPage: 200 });
+const jaCards = arMod.readConcepts({ text: javaArrText, startPage: 360 });
+check('branch/array concepts: extracts Java decisions and arrays rule cards cleanly', jbCards.length === 5 && jaCards.length === 4);
+const jbQs = wqMod.build(jbCards, { seed: 0, variant: 0 });
+const jaQs = wqMod.build(jaCards, { seed: 0, variant: 0 });
+check('worked-branches/arrays: builds 4-option keyed Java concept MCQs with backticked bounds',
+  jbQs.length >= 4 && jaQs.length >= 4 && jaQs.some((q) => /`data\[\d+\]`/.test(q.answer)));
+
+const discExtraText = `
+"p only if q", "p is sufficient for q", and "q is necessary for p" all translate to p -> q.
+A proposition is a declarative sentence that is either true or false.
+Consider the empty set {} vs the singleton {\\emptyset} (like an empty folder). The Cartesian product A x B forms ordered pairs. The power set of an n-element set has size 2^n.
+`;
+const extraLog = lfMod.readExtras({ text: discExtraText, startPage: 10 });
+const extraSet = srMod.readExtras({ text: discExtraText, startPage: 120 });
+const formQs = wqMod.build(extraLog, { seed: 0, variant: 0 });
+const setExtraQs = wqMod.build(extraSet, { seed: 0, variant: 0 });
+check('logic/set extras: translates English conditionals without r->s collision and tests {|{}|}=1 and AxB',
+  formQs.some((q) => /^w\|cond-english\|/.test(q.factKey) && !/\$r\s*\\to\s*s\$/.test(q.answer)) &&
+  setExtraQs.some((q) => /^w\|set-empty/.test(q.factKey) && q.answer === '1') &&
+  setExtraQs.some((q) => /^w\|set-cartesian\|/.test(q.factKey)));
+
 console.log(`worked_rule_fixtures: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

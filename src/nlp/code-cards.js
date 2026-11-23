@@ -24,8 +24,8 @@
   const FAMILY_RE = /\b(?:algorithms|patterns|techniques|operations|idioms)\b/i;
   const LOOP_RE =/\b(?:for|while)\s*\(|\bdo\s*\{/;
   const UNIT_RE =/^\s*(?:module|class|entity|architecture|package|library|program|interface|public\s+class|def\s+main)\b/;
-  // "This loop fills an array with squares": the book saying what the listing does
-  const DESCRIBES_RE = /^(?:This|The\s+following)\s+(?:loop|code|method|algorithm|statement)s?\b[^.]{8,120}\./;
+  // "This loop fills an array with squares": the book saying what the listing does (preserve inline "..." ellipses)
+  const DESCRIBES_RE = /^(?:This|The\s+following)\s+(?:loop|code|method|algorithm|statement)s?\b(?:\.{3}|[^.]){8,140}?(?<!\.\.)\.(?!\.)/;
 
   const plain = (s) => String(s || '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
 

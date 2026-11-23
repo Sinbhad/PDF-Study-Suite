@@ -92,7 +92,14 @@
       } else if (fn === OPS.constructPath) {
         const mm = a[2];
         pending = mm && mm.length >= 4 ? boxOf(ctm, mm[0], mm[2], mm[1], mm[3]) : null;
-        if (pending) out.pathsMeasured = true;
+        if (pending) {
+          out.pathsMeasured = true;
+          // Newer PDF.js builds fold the paint operator into constructPath's first argument
+          if (typeof a[0] === 'number' && paints.has(a[0])) {
+            if (finite(pending) && out.paths.length < MAX_PATH_BOXES) out.paths.push(pending);
+            pending = null;
+          }
+        }
       } else if (paints.has(fn)) {
         if (pending && finite(pending) && out.paths.length < MAX_PATH_BOXES) out.paths.push(pending);
         pending = null;
@@ -136,7 +143,68 @@
   /** Box of a page line (line-builder.js shape). */
   const lineBox = (l) => ({ x: l.x0, y: l.topY, w: Math.max(0, l.x1 - l.x0), h: Math.max(0, l.bottomY - l.topY) });
 
-  PDFStudy.inkGeometry = { measure, inkAnnotations, overlap, lineBox, boxOf, multiply };
+  /** Expand `box` by `pad` on each side, clamped to optional { width, height } bounds. */
+  function expandBox(box, pad, bounds) {
+    if (!box) return null;
+    const p = Math.max(0, Number(pad) || 0);
+    const maxW = bounds && bounds.width > 0 ? bounds.width : Infinity;
+    const maxH = bounds && bounds.height > 0 ? bounds.height : Infinity;
+    const x0 = Math.max(0, box.x - p);
+    const y0 = Math.max(0, box.y - p);
+    const x1 = Math.min(maxW, box.x + Math.max(0, box.w) + p);
+    const y1 = Math.min(maxH, box.y + Math.max(0, box.h) + p);
+    return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+  }
+
+  /** Exact area covered by the union of `boxes`, clipped to optional { width, height } bounds. */
+  function unionArea(boxes, bounds) {
+    if (!Array.isArray(boxes) || !boxes.length) return 0;
+    const maxW = bounds && bounds.width > 0 ? bounds.width : Infinity;
+    const maxH = bounds && bounds.height > 0 ? bounds.height : Infinity;
+    const rects = [];
+    const xs = [];
+    for (const b of boxes) {
+      if (!b) continue;
+      const x0 = Math.max(0, b.x);
+      const y0 = Math.max(0, b.y);
+      const x1 = Math.min(maxW, b.x + Math.max(0, b.w));
+      const y1 = Math.min(maxH, b.y + Math.max(0, b.h));
+      if (x1 > x0 && y1 > y0) {
+        rects.push({ x0, y0, x1, y1 });
+        xs.push(x0, x1);
+      }
+    }
+    if (!rects.length) return 0;
+    xs.sort((a, b) => a - b);
+    let area = 0;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const a = xs[i];
+      const b = xs[i + 1];
+      if (b - a <= 1e-9) continue;
+      const spans = [];
+      for (const r of rects) {
+        if (r.x0 <= a && r.x1 >= b) spans.push([r.y0, r.y1]);
+      }
+      if (!spans.length) continue;
+      spans.sort((p, q) => p[0] - q[0]);
+      let cur0 = spans[0][0];
+      let cur1 = spans[0][1];
+      let yLen = 0;
+      for (let k = 1; k < spans.length; k++) {
+        if (spans[k][0] <= cur1) cur1 = Math.max(cur1, spans[k][1]);
+        else {
+          yLen += cur1 - cur0;
+          cur0 = spans[k][0];
+          cur1 = spans[k][1];
+        }
+      }
+      yLen += cur1 - cur0;
+      area += (b - a) * yLen;
+    }
+    return area;
+  }
+
+  PDFStudy.inkGeometry = { measure, inkAnnotations, overlap, lineBox, expandBox, unionArea, boxOf, multiply };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = PDFStudy.inkGeometry;
   }

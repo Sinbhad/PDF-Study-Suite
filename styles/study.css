@@ -18,7 +18,7 @@
 .sec-count { font-weight: 400; font-variant-numeric: tabular-nums; }
 
 /* Reading prose (17/1.65). Used for every body rendered by richBlocks.block */
-.prose { font: 400 var(--fs-lg)/var(--lh-read) var(--font-read); color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.prose { font: 400 var(--fs-lg)/var(--lh-read) var(--font-read); color: var(--text); overflow-wrap: anywhere; min-width: 0; text-wrap: pretty; }
 .prose > * + * { margin-top: var(--sp-3); }
 .prose ul, .prose ol { padding-left: 1.4em; }
 .prose li + li { margin-top: var(--sp-1); }
@@ -41,7 +41,7 @@
 .formula-label { font: 600 var(--fs-md)/1.3 var(--font-read); color: var(--text-soft); }
 
 /* Definition list: term bold, definition text */
-.deflist { font: 400 var(--fs-lg)/var(--lh-read) var(--font-read); overflow-wrap: anywhere; }
+.deflist { font: 400 var(--fs-lg)/var(--lh-read) var(--font-read); overflow-wrap: anywhere; text-wrap: pretty; }
 .def { padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
 .def:first-child { padding-top: 0; }
 .def:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -85,6 +85,7 @@
 .sum-sec-title .math-inline { font-size: 1em; }
 .sum-sec-meta { color: var(--text-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sum-sec-body { padding: 0 0 var(--sp-5) calc(7px + var(--sp-4)); min-width: 0; }
+.sum-sec-body li { text-wrap: pretty; }
 .sum-sec-body > * + * { margin-top: var(--sp-4); }
 .sum-topic + .sum-topic { margin-top: var(--sp-5); }
 .sum-topic-title { margin-bottom: var(--sp-2); font: 600 var(--fs-md)/1.35 var(--font-read); color: var(--text); overflow-wrap: anywhere; }

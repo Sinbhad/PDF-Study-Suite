@@ -108,10 +108,66 @@ function assessTests() {
   // handwriting drawn as vector strokes over a typed page: many small paths away from the text lines
   const strokes = Array.from({ length: 200 }, (_, i) => ({ x: 420 + (i % 20) * 15, y: 300 + Math.floor(i / 20) * 20, w: 10, h: 12 }));
   const drawn = detect.assess(page, { pathOps: 200, imageOps: 0 }, { geometry: { images: [], paths: strokes, pathsMeasured: true } });
-  check('assess: many loose strokes beside typed text are mixed/paths', drawn.reason === 'mixed' && drawn.mixed === 'paths', JSON.stringify(drawn));
+  check('assess: many loose strokes beside typed text are mixed/paths with readBoxes', drawn.reason === 'mixed' && drawn.mixed === 'paths' && drawn.readBoxes.length === 1, JSON.stringify(drawn));
   const underlines = Array.from({ length: 200 }, (_, i) => ({ x: 60 + (i % 20) * 10, y: 92 + (i % 6) * 30, w: 8, h: 0 }));
   const rules = [{ x: 0, y: 400, w: 800, h: 1 }];
   check('assess: marks on the text lines and long rules are not loose strokes', detect.assess(page, { pathOps: 201, imageOps: 0 }, { geometry: { images: [], paths: underlines.concat(rules), pathsMeasured: true } }).needsRecognition === false);
+
+  // Slide margin note with 20 clustered pen strokes (< 150) triggers mixed/paths with clustered readBoxes
+  const marginNote = Array.from({ length: 20 }, (_, i) => ({
+    x: 560 + (i % 5) * 14,
+    y: 120 + Math.floor(i / 5) * 16,
+    w: 6 + (i % 4) * 2,
+    h: 7 + (i % 3) * 3,
+  }));
+  const marginRes = detect.assess(page, { pathOps: 20, imageOps: 0 }, { geometry: { images: [], paths: marginNote, pathsMeasured: true } });
+  check('assess: >= 18 clustered margin strokes trigger mixed/paths with tight readBox', marginRes.reason === 'mixed' && marginRes.mixed === 'paths' && marginRes.readBoxes.length === 1 && marginRes.readBoxes[0].x >= 559, JSON.stringify(marginRes));
+
+  // Vector frames, axis ticks, and full-page grid templates are ignored
+  const diagramFrames = Array.from({ length: 24 }, (_, i) => ({
+    x: 420 + (i % 4) * 40,
+    y: 100 + Math.floor(i / 4) * 30,
+    w: 30,
+    h: 20,
+  }));
+  const axisTicks = Array.from({ length: 25 }, (_, i) => ({ x: 400 + i * 12, y: 450, w: 2, h: 6 }));
+  const fullGrid = Array.from({ length: 120 }, (_, i) => ({ x: 20 + (i % 12) * 60, y: 20 + Math.floor(i / 12) * 55, w: 12, h: 12 }));
+  const borderFrames = Array.from({ length: 25 }, (_, i) => ({ x: 50, y: 50 + i * 10, w: 250, h: 2 }));
+  for (const [label, paths] of [['diagram grid', diagramFrames], ['axis ticks', axisTicks], ['page grid', fullGrid], ['border frames', borderFrames]]) {
+    const r = detect.assess(page, { pathOps: paths.length, imageOps: 0 }, { geometry: { images: [], paths, pathsMeasured: true } });
+    check(`assess: vector ${label} does not trigger handwriting`, r.needsRecognition === false, JSON.stringify(r));
+  }
+
+  // Landscape slide (> 1.15 aspect or opts.slides) relaxes MIXED_MAX_WORDS when >= 22% untexted image sits beside typed bullets
+  const slideBullets = {
+    width: 960,
+    height: 540,
+    aspectRatio: 960 / 540,
+    lines: Array.from({ length: 6 }, (_, i) => typedLine(SENTENCE, 40, 80 + i * 32, 340)), // 60 typed words on left
+  };
+  const sideImg = { images: [{ x: 460, y: 80, w: 420, h: 280 }], paths: [], pathsMeasured: true }; // 22.8% of 960x540, 0 words inside
+  const slideMixed = detect.assess(slideBullets, { pathOps: 2, imageOps: 1 }, { geometry: sideImg });
+  check('assess: landscape slide relaxes MIXED_MAX_WORDS for >= 22% untexted image beside bullets', slideMixed.reason === 'mixed' && slideMixed.mixed === 'image' && slideMixed.readBoxes.length === 1, JSON.stringify(slideMixed));
+
+  const tooSmallImg = { images: [{ x: 460, y: 80, w: 300, h: 200 }], paths: [], pathsMeasured: true }; // 11.6% < 22%
+  check('assess: landscape slide ignores < 22% image beside typed bullets', detect.assess(slideBullets, { pathOps: 2, imageOps: 1 }, { geometry: tooSmallImg }).needsRecognition === false);
+
+  const overWordsSlide = {
+    width: 960,
+    height: 540,
+    aspectRatio: 960 / 540,
+    lines: slideBullets.lines.concat([typedLine('Three words inside', 500, 150, 200)]),
+  };
+  check('assess: landscape slide rejects image with > 2 typed words inside', detect.assess(overWordsSlide, { pathOps: 2, imageOps: 1 }, { geometry: sideImg }).needsRecognition === false);
+
+  const portraitBook = {
+    width: 600,
+    height: 800,
+    aspectRatio: 0.75,
+    lines: Array.from({ length: 6 }, (_, i) => typedLine(SENTENCE, 40, 80 + i * 32, 220)), // 60 words on left
+  };
+  const portraitSide = { images: [{ x: 320, y: 80, w: 240, h: 460 }], paths: [], pathsMeasured: true }; // 23% on right
+  check('assess: portrait page keeps strict MIXED_MAX_WORDS = 15', detect.assess(portraitBook, { pathOps: 2, imageOps: 1 }, { geometry: portraitSide }).needsRecognition === false);
 }
 
 function selectionTests() {

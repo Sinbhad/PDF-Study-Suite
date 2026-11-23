@@ -25,7 +25,7 @@
 
   // Figure captions: a figure/table label, a position word, a pointer to a mark in the picture, a credit.
   const CAPTION_START_RE =
-    /^(?:fig(?:ure)?\.?\s*\d|table\s+\d|image|photo(?:graph)?|picture|source|credit|courtesy|(?:right|left|top|bottom|above|below|inset|center|centre)\s*[:–—-])/i;
+    /^(?:fig(?:ure)?\.?\s*\d|table\s+\d|image|photo(?:graph)?|picture|source|credit|courtesy|(?:this|the)\s+(?:diagram|figure|image|picture|photo|chart|slide)\s+(?:is\s+)?show(?:s|ing)\b|(?:right|left|top|bottom|above|below|inset|center|centre)\s*[:–—-])/i;
   const CAPTION_MARK_RE =
     /\((?:[a-z]+\s+)?(?:arrows?|arrowheads?|asterisks?|stars?|circled?|inset|outlined|boxed)\)|\(\s*(?:red|blue|green|yellow|orange|purple|black|white|pink)\s*\)|\b(?:arrows?|arrowheads?)\s+(?:indicate|show|point)|\bphoto\s+(?:by|credit)\b|\bimage\s+courtesy\b|\bcourtesy\s+of\b|\(note\s+[^)]+\)|\bshown\s+in\s+(?:red|blue|green|yellow)\b/i;
   // An imaging or specimen description: "CT scan of a dog with ...", "View looking down into the canal ...".
@@ -114,9 +114,12 @@
     return Boolean(ctx.inCase) && HISTORY_RE.test(t);
   }
 
+  // Conversational pet/meme anecdotes and joke captions ("My cat Luna, who...", "A possum learning their parasitic poop...").
+  const ANECDOTE_QUIP_RE = /^(?:my\s+(?:cat|dog|pet|horse)\s+[A-Z]|a\s+\w+\s+learning\s+(?:their|his|her)\b)/i;
+
   function isQuip(text) {
     const t = plain(text);
-    return META_RE.test(t) || isShouting(t);
+    return META_RE.test(t) || isShouting(t) || ANECDOTE_QUIP_RE.test(t) || /\b(?:poop|pooping)\b/i.test(t);
   }
 
   function lineKind(line, ctx = {}) {

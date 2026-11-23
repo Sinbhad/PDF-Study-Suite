@@ -34,35 +34,53 @@
     return lhs && rhs && le().equivalent(lhs, rhs) ? { lhs, rhs } : null;
   };
 
-  /** Simple wrong answers over the instance's variables: each variable, its complement, constants, sum and product. */
+  /** Simple wrong answers over the instance's variables: each variable, its complement, constants, 2- and 3-var forms. */
   function simpleForms(names) {
     const v = names.map((n) => ({ op: 'var', name: n }));
     const not = (a) => ({ op: 'not', a });
+    const or = (a, b) => ({ op: 'or', a, b });
+    const and = (a, b) => ({ op: 'and', a, b });
     const out = [...v, ...v.map(not), { op: 'const', value: true }, { op: 'const', value: false }];
     if (v.length >= 2) {
       const [a, b] = v;
-      out.push({ op: 'or', a, b }, { op: 'and', a, b }, { op: 'or', a: not(a), b: not(b) }, { op: 'and', a: not(a), b: not(b) }, not({ op: 'or', a, b }), not({ op: 'and', a, b }));
+      out.push(or(a, b), and(a, b), or(not(a), not(b)), and(not(a), not(b)), not(or(a, b)), not(and(a, b)), and(not(a), b), and(a, not(b)));
+    }
+    if (v.length >= 3) {
+      const [a, b, c] = v;
+      out.push(
+        or(and(a, b), c), or(a, and(b, c)), and(or(a, b), c), and(a, or(b, c)),
+        or(and(a, b), and(a, c)), and(or(a, b), or(a, c)),
+        and(and(a, b), c), or(or(a, b), c),
+        or(and(a, not(b)), c), or(and(not(a), b), and(a, c)),
+        and(or(not(a), b), or(a, c)), or(and(not(a), b), c)
+      );
     }
     return out;
   }
 
-  /** Rendered wrong options for `target`: candidates not equal to it, one per truth table. */
+  /** Rendered wrong options for `target`: candidates not equal to it, preferring ones carrying all target variables. */
   function wrongOptions(target, candidates, style) {
     const vars = le().variables(target);
+    const hasAllVars = (c) => {
+      const cv = new Set(le().variables(c));
+      return vars.length >= 3 && vars.every((v) => cv.has(v));
+    };
     const columnOf = (a) => {
       const all = [...new Set([...vars, ...le().variables(a)])].sort();
       return le().column(a, all).join('') + all.join();
     };
     const taken = new Set([columnOf(target)]);
-    const out = [];
+    const preferred = [];
+    const fallback = [];
     for (const c of candidates) {
       if (!c || le().equivalent(c, target)) continue;
       const key = columnOf(c);
       if (taken.has(key)) continue;
       taken.add(key);
-      out.push(`$${le().render(c, style)}$`);
+      const tex = `$${le().render(c, style)}$`;
+      (hasAllVars(c) ? preferred : fallback).push(tex);
     }
-    return out;
+    return [...preferred, ...fallback];
   }
 
   /** The variant-0 instance renames letters; variant 1 puts a sum in place of a lone variable (X -> A + B). */
@@ -118,12 +136,14 @@
       // Applying a reordering (X + Y = Y + X) or an identity whose two sides print the same works nothing out.
       if (answer === `$${lhsTex}$`) continue;
       const law = r.rule.number ? `identity ${r.rule.number}${r.rule.name ? ` (${r.rule.name})` : ''}` : rc.inSentence(r.rule.name || 'section');
+      const ruleFamily = r.rule.name ? `alg|${r.rule.lhsTex}` : '';
       if (r.rule.kind === 'identity') {
-        apply.push(question({
+        const q = question({
           kind: 'identity', key: `${r.rule.lhsTex}|${variant}`, label: 'Apply an identity', card: r.card, seed,
           stem: `Which expression is equal to $${lhsTex}$?`, answer, wrong,
           explanation: `By ${law}, $${r.rule.lhsTex} = ${r.rule.rhsTex}$${pageNote(r.rule.page)}; with ${describe(inst.map, style)} this gives ${answer}.`,
-        }));
+        });
+        apply.push(q && ruleFamily ? { ...q, ruleFamily } : q);
       } else {
         simplify.push(question({
           kind: 'derived', key: `${r.rule.lhsTex}|${variant}`, label: 'Simplify', card: r.card, seed,
@@ -136,18 +156,18 @@
     const named = rules.filter((r) => r.rule.kind === 'identity' && r.rule.name);
     const names = [...new Set(named.map((r) => r.rule.name))];
     // A theorem among three laws stands out by its head noun alone: names on the answer's own head go first, and the
-    // stem asks for a law or a theorem when the section names both.
+    // stem asks for a rule/identity rather than naming "law" or "theorem" when both appear.
     const headOf = (n) => (String(n).toLowerCase().match(/[a-z]+/g) || ['']).pop().replace(/s$/, '');
-    // (A stem that says "law or theorem" would print a word of half the answers: it asks for the section's name.)
     const mixed = new Set(names.map(headOf)).size > 1;
     const name = named.map((r) => {
       const own = headOf(r.rule.name);
       const others = names.filter((n) => n !== r.rule.name);
       // The only theorem among laws is picked out by its kind, not by knowing the law.
       if (!others.some((n) => headOf(n) === own)) return null;
+      const ruleKind = r.rule.style === 'bool' ? 'Boolean rule' : 'logical rule';
       const q = question({
         kind: 'law-name', key: `${r.rule.lhsTex}`, label: 'Laws', card: r.card, seed,
-        stem: mixed ? `What does the section call $${r.rule.lhsTex} = ${r.rule.rhsTex}$?` : `Which law does $${r.rule.lhsTex} = ${r.rule.rhsTex}$ state?`,
+        stem: mixed ? `Which ${ruleKind} does $${r.rule.lhsTex} = ${r.rule.rhsTex}$ express?` : `Which law does $${r.rule.lhsTex} = ${r.rule.rhsTex}$ state?`,
         answer: r.rule.name,
         // Names of a length near the answer's first: one far longer than the rest stands out.
         wrong: [...others.filter((n) => headOf(n) === own), ...others.filter((n) => headOf(n) !== own)]
@@ -156,7 +176,7 @@
         explanation: `$${r.rule.lhsTex} = ${r.rule.rhsTex}$ is ${rc.inSentence(r.rule.name)}${r.rule.number ? ` (identity ${r.rule.number})` : ''}${pageNote(r.rule.page)}.`,
       });
       // Recalled from the section's table rather than worked out: an ordinary choice question
-      return q ? { ...q, worked: false, skill: 'theorem', badge: 'Multiple Choice • Law' } : null;
+      return q ? { ...q, worked: false, skill: 'theorem', badge: 'Multiple Choice • Law', ruleFamily: `alg|${r.rule.lhsTex}` } : null;
     });
     // The order the section prints them in would ask its first identities in every set: each set starts elsewhere.
     const rotate = (list) => {

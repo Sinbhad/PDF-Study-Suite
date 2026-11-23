@@ -82,6 +82,20 @@ check('user card edit + remove', removed.card.front === 'My mnemonic v2' && st.u
 D.restoreUserCard(st, removed);
 check('user card restore (undo)', st.userCards.length === 1 && st.userCards[0].id === mine.id, '');
 
+// 3b. Picture-crop coordinates on userCards and edited cards
+const cropSpec = { pageNumber: 5, x: 0.12, y: 0.24, w: 0.55, h: 0.3 };
+const cropCard = D.addUserCard(st, { front: 'Label this diagram', back: '', crop: cropSpec, scope: scopeA, created: 1700000001000 });
+check('user crop card keeps normalized crop and empty back', !!cropCard.crop && cropCard.crop.pageNumber === 5 && cropCard.crop.w === 0.55 && cropCard.back === '', JSON.stringify(cropCard));
+D.updateUserCard(st, cropCard.id, { front: 'Label the cycle', back: 'Citric acid cycle' });
+check('updating crop card front/back preserves crop', st.userCards.find((c) => c.id === cropCard.id).crop.pageNumber === 5, '');
+D.setEdit(st, K.cardKey(generated[3]), { front: 'Trie (cropped)', back: '', crop: { pageNumber: 8, x: 0.2, y: 0.1, w: 0.6, h: 0.25 }, meta: { category: 'Definition', kind: 'definition' }, scope: scopeA });
+const cropMerged = M.mergeDeck([generated[3]], st, scopeA);
+const mergedUserCrop = cropMerged.cards.find((c) => c.id === cropCard.id);
+const mergedEditCrop = cropMerged.cards.find((c) => c.front === 'Trie (cropped)');
+check('mergeDeck preserves crop on user cards and edited cards', !!mergedUserCrop && mergedUserCrop.crop.pageNumber === 5 && mergedUserCrop.pageNumber === 5 && !!mergedEditCrop && mergedEditCrop.crop.pageNumber === 8, JSON.stringify(cropMerged.cards));
+const orphanCrop = M.mergeDeck([], st, scopeA).cards.find((c) => c.front === 'Trie (cropped)');
+check('mergeDeck preserves crop on orphaned edit', !!orphanCrop && orphanCrop.orphan && orphanCrop.crop.pageNumber === 8 && orphanCrop.pageNumber === 8, '');
+
 // 4. Flagged questions: the question, and any other question built from the same sentence
 const fs = D.empty();
 const sKey = D.flagQuestion(fs, qA, 1);

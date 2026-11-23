@@ -15,6 +15,9 @@
   const HOMEWORK_SLIDE_RE = /\bProblem\s+\d+\.\s*\(\d+\s*Points?\)|^Homework\s*#?\d/i;
   const ASSAY_HEADER_RE = /^(?:assay|test|method|diagnostic|procedure|technique)s?$/i;
   const GENERIC_MODALITY_RE = /^(?:serolog\w*|pcr|rt-pcr|qpcr|ihc|immuno\w*|culture|elisa|ifa(?:\s*\/\s*elisa)?|western\s+blot|mat|microscopy|histopath\w*)$/i;
+  const COURSE_WORKUP_RE = /^(?:(?:etiologic|causative|infectious|bacterial|viral)\s+(?:agents?|causes?|organisms?)|(?:clinical|gross|histopathologic|microscopic)\s+(?:pathology|findings?|signs?|features?|exam)|(?:diagnostic|medical|advanced)\s+(?:imaging|tests?|testing|workup|procedures?)|(?:pleural|systemic|secondary|supportive|antimicrobial|antibiotic|medical|surgical|fluid|symptomatic)\s+(?:disease|drainage|therapy|treatment|care|management)|complications|prognosis|pathogenesis|clinical\s+signs|diagnosis|treatment|therapy|prevention|control|transmission|epidemiology|absorption|distribution|metabolism|elimination|excretion|adverse\s+effects?|indications?|contraindications?)$/i;
+  const BARE_GENERIC_OVERVIEW_RE = /^(?:circulation|weight\s+distribution|complications|prognosis|pathology|pathogenesis|diagnosis|treatment|therapy|prevention|control|transmission|epidemiology|absorption|distribution|metabolism|elimination|excretion|adverse\s+effects?|indications?|contraindications?|anatomy|physiology|structure|function|overview|summary)$/i;
+  const PROCEDURE_OR_ALT_RE = /\b(?:wash|aspirate|thoracocentesis|thoracoscopy|thoracotomy|resection|drainage|lavage|biopsy|biosecurity)\b|\//i;
   const titleKey = (t) => t.toLowerCase().replace(/\(cont(?:'d|inued)?\.?\)|\b(?:part|step|frame)\s*\d+\b|[\d#:]+/g, '').replace(/\s+/g, ' ').trim();
   const dotList = (items, max) => items.slice(0, max).map((b) => `• ${b}`).join('\n');
 
@@ -50,9 +53,11 @@
     const groups = { definition: [], stem: [], qa: [], worked: [], concept: [], overview: [] };
     const seen = new Set();
     const overviewsByTitle = new Map();
+    const coveredTitles = new Set();
     const worked = new Map();
     const take = (key) => (seen.has(key) ? false : Boolean(seen.add(key)));
     const { slides: norm } = model.normalize(slides);
+    let parentTopic = '';
     // Row names two or more of the deck's tables list ("IHC" for two diseases): their cards name their table's subject.
     const tableCards = dep('tableCards', './table-cards.js');
     const spellKey = (s) => String(s || '').toLowerCase().replace(/([a-z])\1+/g, '$1').replace(/rh/g, 'r').trim();
@@ -82,6 +87,7 @@
 
     for (const slide of norm) {
       const { title, slideNumber: page } = slide;
+      if (slide.kind === 'title' || slide.contentKind === 'case') parentTopic = '';
       if (!title || (!slide.isExample && isNoiseTitle(title)) || HOMEWORK_SLIDE_RE.test(title) || slide.bullets.some((b) => HOMEWORK_SLIDE_RE.test(b))) continue;
       if (slide.kind === 'title' || slide.kind === 'section') continue;
       // Title, contact, reference and case slides are not study content (content-filter.js). An objectives slide
@@ -96,10 +102,25 @@
       if (slide.contentKind && slide.contentKind !== 'content' && slide.contentKind !== 'question') continue;
       // Every card keeps its slide number (for the "go to slide" link), its slide's entity as the topic and
       // the slide's subject ("Benzimidazoles" on a "Pharmacokinetics" slide) unless the card names its own.
-      // An empty entity means the title names nothing ("Remember your anatomy!"): no prefix, no list card.
-      const entity = slide.entity !== undefined ? slide.entity : structure.entityOf(title);
-      const topic = entity || structure.entityOf(title);
-      const ctx = { context: `Slide ${page}: ${title}`, pageNumber: page, page, topic, [FIELDS]: { subject: slide.subject || '', page, topic } };
+      // Generic workup/course titles ("Etiologic agents", "Supportive therapy", "Complications") qualify under the
+      // active disease topic when the slide model treated an adjective+aspect title as standalone.
+      const rawEntity = slide.entity !== undefined ? slide.entity : structure.entityOf(title);
+      const rawSubject = slide.subject || '';
+      const validRawSubject = rawSubject && !COURSE_WORKUP_RE.test(rawSubject) && !BARE_GENERIC_OVERVIEW_RE.test(rawSubject) ? rawSubject : '';
+      const cleanTitle = structure.entityOf(title);
+      const needsWorkupParent = Boolean(parentTopic && COURSE_WORKUP_RE.test(cleanTitle) && (!validRawSubject || validRawSubject.toLowerCase() === cleanTitle.toLowerCase()));
+      const entity = needsWorkupParent
+        ? `${parentTopic} (${cleanTitle})`
+        : (!validRawSubject && COURSE_WORKUP_RE.test(cleanTitle) ? cleanTitle : rawEntity);
+      const effectiveSubject = needsWorkupParent
+        ? parentTopic
+        : (validRawSubject && parentTopic && validRawSubject.toLowerCase() === parentTopic.toLowerCase() ? parentTopic : validRawSubject);
+      if (effectiveSubject && !COURSE_WORKUP_RE.test(effectiveSubject) && !PROCEDURE_OR_ALT_RE.test(effectiveSubject) && !BARE_GENERIC_OVERVIEW_RE.test(effectiveSubject)) {
+        parentTopic = effectiveSubject;
+      }
+      const topic = entity || cleanTitle;
+      const ctx = { context: `Slide ${page}: ${title}`, pageNumber: page, page, topic, [FIELDS]: { subject: effectiveSubject, page, topic } };
+      const scopedSlide = { ...slide, entity, subject: effectiveSubject, fallbackSubject: parentTopic };
       const bullets = slide.bullets.filter((b) => !isNoise(b));
       let made = 0;
 
@@ -139,7 +160,7 @@
         groups.qa.push({ front: q.prompt, back: q.answer, ...ctx, category: 'Question', kind: 'qa' });
         made++;
       }
-      if (slide.kind === 'table') made += addStructureCards(slide, ctx);
+      if (slide.kind === 'table') made += addStructureCards(scopedSlide, ctx);
       if (slide.kind !== 'content') continue;
 
       if (slide.isExample) {
@@ -160,23 +181,30 @@ ${slide.prompt}` : title, back: dotList(steps, 6), ...ctx, category: 'Worked Exa
       }
       // A deck's opening slide with a line or two under its title is a cover (course, lecturer), not content.
       if (slide === norm[0] && slide.bullets.length <= 3) continue;
-      made += addStructureCards({ ...slide, bullets }, ctx);
+      made += addStructureCards({ ...scopedSlide, bullets }, ctx);
+      const tKey = titleKey(title);
+      if (made > 0) coveredTitles.add(tKey);
       // Last resort: a plain content slide whose bullets state points but fit none of the shapes above.
       if (made || sn.isLabelTerm(title) || model.isQuestionText(title)) continue;
-      const overview = structure.listCard({ ...slide, bullets }, entity, model.proseRatio)[0];
+      if ((!effectiveSubject || effectiveSubject.toLowerCase() === cleanTitle.toLowerCase()) && BARE_GENERIC_OVERVIEW_RE.test(entity)) continue;
+      const overview = structure.listCard({ ...scopedSlide, bullets }, entity, model.proseRatio)[0];
       if (!overview) continue;
       // A later slide under the same title gets a card of its own only when every point is new: a reveal frame
       // that repeats the first slide's bullets adds nothing.
-      const tKey = titleKey(title);
       const earlier = overviewsByTitle.get(tKey) || [];
       const said = new Set(earlier.flatMap((c) => c.back.split('\n')));
       if (overview.back.split('\n').some((line) => said.has(line))) continue;
       // An overview slice that depends on an unresolved definite referent from a prior slide ("supplied by the artery")
       // cannot stand alone without the earlier slide's noun phrase.
       if (earlier.length && /\bthe\s+(?:artery|vein|nerve|vessel|lesion|parasite|virus|bacterium|fungus)\b(?!\s+(?:of|in|on|at|that|which|supplying)\b)/i.test(overview.back)) continue;
-      const front = earlier.length ? overview.front.replace(/\??$/, (end) => ` (part ${earlier.length + 1})${end}`) : overview.front;
+      const aspectHint = '';
+      const partNum = earlier.length + (coveredTitles.has(tKey) && !earlier.length ? 1 : 0) + 1;
+      const front = earlier.length || coveredTitles.has(tKey)
+        ? overview.front.replace(/\??$/, (end) => ` (part ${partNum})${end}`)
+        : overview.front;
       const card = { ...overview, front, ...ctx, context: `Slide ${page}` };
       overviewsByTitle.set(tKey, [...earlier, card]);
+      coveredTitles.add(tKey);
       groups.overview.push(card);
     }
     const contrasts = dep('contrastCards', './contrast-cards.js').fromCards([...groups.definition, ...groups.concept], norm);

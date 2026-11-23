@@ -286,5 +286,70 @@ const tfScope = S.quizScope.gather('Pump: raises head\nVent: Vent stays open dur
 check('factQuestions: alteredFalse skips capitalized non-pronoun opener absent from target subject',
   S.factQuestions.trueFalse(pumpFact, { ...tfScope, facts: [pumpFact, ventFact] }, false) === null);
 
+const tblQMod = require('../src/nlp/table-questions.js');
+check('table-questions: overlaps distinguishes whole words ("Bacteria" vs "Bacterial DNA") while matching items',
+  !tblQMod.overlaps('Bacteria', 'Bacterial DNA') && !tblQMod.overlaps('Bacteria', 'Bacterial antigen') &&
+  tblQMod.overlaps('Clotted blood', 'Blood') && tblQMod.overlaps('Blood', 'Blood, urine'));
+
+const fsFactMod = require('../src/nlp/fact-statements.js');
+check('fact-statements: isClaimStatement rejects bare gerund opener and accepts declarative claim',
+  !fsFactMod.isClaimStatement('Testing patients during routine screening.') && fsFactMod.isClaimStatement('Direct testing detects bacterial DNA within two days.'));
+
+const listQMod = require('../src/nlp/list-questions.js');
+const prepTopic = listQMod.topicQuestions({
+  isDeck: true,
+  allCards: [
+    { sourceKind: 'list', front: 'What are the key points of "In the hospital"?', back: '• Administer oxygen during acute respiratory crisis.', page: 5 },
+    { sourceKind: 'list', front: 'What are the key points of "Ocular Nerve Block"?', back: '• Desensitizes upper eyelid muscle for eye exams.', page: 6 },
+    { sourceKind: 'list', front: 'What are the key points of "Claw Amputation"?', back: '• Incise interdigital skin cleanly at forty degrees.', page: 7 },
+    { sourceKind: 'list', front: 'What are the key points of "Regional Epidural"?', back: '• Numbs caudal abdomen safely before surgical repair.', page: 8 },
+    { sourceKind: 'list', front: 'What are the key points of "Right Omentopexy"?', back: '• Anchors displaced abomasum along lateral body wall.', page: 9 },
+  ],
+}, { seed: 0 });
+check('list-questions: topicQuestions skips preposition entities and uses non-attribution stem within 9-char span',
+  prepTopic.length >= 2 && prepTopic.every((q) => !q.options.includes('In the hospital') && !/Which\s+topic/i.test(q.question) && Math.max(...q.options.map((o) => o.length)) - Math.min(...q.options.map((o) => o.length)) <= 9));
+
+const osMod = require('../src/nlp/option-sets.js');
+check('option-sets: termSet refuses 3-same-head distractors beside a non-matching answer head',
+  osMod.termSet('Round robin', ['Priority scheduling', 'Multilevel scheduling', 'Queue scheduling', 'Deadline scheduling'], { text: '' }) === null);
+
+const revDefs = [
+  { front: 'Polioencephalitis', back: 'Inflammation of the grey matter.', kind: 'definition', category: 'Slide Term', page: 1 },
+  { front: 'Meningitis', back: 'Inflammation of the meninges.', kind: 'definition', category: 'Slide Term', page: 1 },
+  { front: 'Encephalitis', back: 'Inflammation of the brain.', kind: 'definition', category: 'Slide Term', page: 1 },
+  { front: 'Myelitis', back: 'Inflammation of the spinal cord.', kind: 'definition', category: 'Slide Term', page: 1 },
+];
+const revQuizPrior = [
+  { type: 'true_false', skill: 'definition', subject: 'Encephalitis', answer: 'False', question: 'True or False: this statement defines "Encephalitis".\n"Inflammation of the spinal cord"', factKey: 'encephalitis|not|myelitis|inflammation of the spinal cord' },
+  { type: 'typed', skill: 'definition', subject: 'Encephalitis', answer: 'encephalitis', question: 'Which term is defined as:\n"Inflammation of the brain."', factKey: 'encephalitis|inflammation of the brain' },
+];
+const revOut = S.quizEngine.generateQuiz('', { mode: 'slides', maxQuestions: 4, maxSelfGraded: 0, cards: revDefs, reviewOf: revQuizPrior, seedOffset: 13 });
+check('engine: Review skips repeating a definition True/False on the same subject and keeps subjects distinct',
+  !revOut.some((q) => q.type === 'true_false' && q.subject === 'Encephalitis' && q.answer === 'True') &&
+  new Set(revOut.map((q) => String(q.subject || '').toLowerCase())).size === revOut.length,
+  revOut.map((q) => `${q.type}:${q.subject}:${q.answer}`).join(' | '));
+
+const longSingleClaim = 'Blocks parasitic glucose uptake and depletes cellular energy stores across tegumental tissues within hours while remaining poorly absorbed from the equine gastrointestinal tract even after repeated therapeutic administration in mature animals.';
+const oversizedClaim = `${longSingleClaim} Additional unlabelled clause beyond threshold.`;
+check('fact-statements: accepts 250-char standalone claim and rejects over-255-char block',
+  longSingleClaim.length > 240 && longSingleClaim.length <= 255 &&
+  S.factStatements.isStandalone(longSingleClaim) && !S.factStatements.isStandalone(oversizedClaim),
+  `len=${longSingleClaim.length}/${oversizedClaim.length}`);
+
+const sibFacts = [
+  { id: 'p0', term: 'Alpha', subject: 'Alpha', subjectKey: 'alpha', statement: 'Targets calcium channels in trematode muscle', kind: 'point', page: 1, order: 1 },
+  { id: 'p1', term: 'Beta', subject: 'Beta', subjectKey: 'beta', statement: 'Inhibits microtubule polymerization in helminth cells', kind: 'point', page: 2, order: 2 },
+  { id: 'p2', term: 'Beta', subject: 'Beta', subjectKey: 'beta', statement: 'Undergoes hepatic oxidation via CYP450 enzymes', kind: 'point', page: 2, order: 3 },
+  { id: 'p3', term: 'Gamma', subject: 'Gamma', subjectKey: 'gamma', statement: 'Disrupts glucose phosphorylation via phosphoglyceromutase', kind: 'point', page: 3, order: 4 },
+  { id: 'p4', term: 'Delta', subject: 'Delta', subjectKey: 'delta', statement: 'Blocks nicotinic acetylcholine receptors in trematodes', kind: 'point', page: 4, order: 5 },
+];
+const sibCtx = { facts: sibFacts, forms: O.textForms(sibFacts.map((f) => f.statement).join(' ')), seed: 0, shown: new Set(), claimed: new Set(),
+  avoidOptions: new Set(['inhibits microtubule polymerization in helminth cells']) };
+const sibChoice = S.factQuestions.describe(sibFacts[0], sibCtx);
+check('factQuestions: describe prefers distinct sibling subjects and skips avoidOptions',
+  Boolean(sibChoice) && !sibChoice.options.some((o) => /microtubule/i.test(o)) &&
+  sibChoice.options.some((o) => /phosphoglyceromutase/i.test(o)) && sibChoice.options.some((o) => /acetylcholine/i.test(o)),
+  sibChoice && sibChoice.options.join(' | '));
+
 console.log(failures ? `\n${failures} question fixture(s) FAILED` : '\nAll question fixtures passed');
 process.exitCode = failures ? 1 : 0;

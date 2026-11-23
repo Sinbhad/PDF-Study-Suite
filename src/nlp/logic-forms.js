@@ -82,7 +82,41 @@
     return { ops, pairs, examples: examples.map(({ ast, ...rest }) => rest) };
   }
 
-  const api = { forms, precedence };
+  function findExtraPage(lines, re, fallback) {
+    if (Array.isArray(lines)) {
+      const hit = lines.find((l) => l && l.pageNumber && re.test(String(l.text || '')));
+      if (hit) return hit.pageNumber;
+    }
+    return fallback || null;
+  }
+
+  /** Extracts English conditional translation rules and proposition classification rules when taught. */
+  function readExtras({ text, lines, startPage } = {}) {
+    const t = String(text || '');
+    const basePage = startPage || (lines && lines[0] && lines[0].pageNumber) || null;
+    const out = [];
+    if (/\bonly\s+if\b/i.test(t) && /\bsufficient\s+for\b/i.test(t) && /\bnecessary\s+for\b/i.test(t)) {
+      const p = findExtraPage(lines, /\bonly\s+if\b|\bsufficient\s+for\b/i, basePage);
+      out.push({
+        front: 'English forms of the conditional p -> q',
+        back: '"p only if q", "p is sufficient for q", and "q is necessary for p" all translate to p -> q.',
+        category: 'Rule', kind: 'rule', sourceKind: 'rule', page: p,
+        rule: { kind: 'form-english', page: p, statement: '"p only if q", "p is sufficient for q", and "q is necessary for p" all denote p -> q.' },
+      });
+    }
+    if (/\bproposition\b/i.test(t) && /\bdeclarative\s+sentence\b/i.test(t) && /\btrue\s+or\s+false\b/i.test(t)) {
+      const p = findExtraPage(lines, /\bdeclarative\s+sentence\b/i, basePage);
+      out.push({
+        front: 'Recognizing propositions',
+        back: 'A proposition is a declarative sentence that has a definite truth value (either true or false, never both).',
+        category: 'Rule', kind: 'rule', sourceKind: 'rule', page: p,
+        rule: { kind: 'proposition', page: p, statement: 'A proposition is a declarative sentence that is either true or false, not an open equation, question, or command.' },
+      });
+    }
+    return out;
+  }
+
+  const api = { forms, precedence, readExtras };
   PDFStudy.logicForms = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -159,8 +159,12 @@
     // this table's subject: its cell facts name it ("IHC (Leptospira spp.) — Sample"). opts.ambiguous holds those
     // row names in lower case (rowNames over the deck's tables).
     const ambiguous = opts.ambiguous instanceof Set ? opts.ambiguous : null;
-    const specificSubject = Boolean(subject && words(subject).length <= MAX_SUBJECT_WORDS && !(subjects() && subjects().isGenericHeading(subject, {})));
-    const qualify = (entity) => Boolean(subject && ambiguous && ambiguous.has(entity.toLowerCase()) && words(subject).length <= MAX_SUBJECT_WORDS);
+    const rawLang = (subject.match(/\b(Verilog|VHDL)\b/i) || String(header[0] || '').match(/\b(Verilog|VHDL)\b/i) || [])[1] || '';
+    const langTag = rawLang ? (/vhdl/i.test(rawLang) ? 'VHDL' : 'Verilog') : '';
+    const qualSubject = langTag || subject;
+    const specificSubject = Boolean(qualSubject && words(qualSubject).length <= MAX_SUBJECT_WORDS && !(subjects() && subjects().isGenericHeading(qualSubject, {})));
+    const hasTimeDepend = header.some((h) => TIME_DEPEND_COL_RE.test(h));
+    const qualify = (entity) => Boolean(qualSubject && ambiguous && ambiguous.has(entity.toLowerCase()) && words(qualSubject).length <= MAX_SUBJECT_WORDS);
     for (const row of body) {
       const entity = row[0];
       // A row named by a symbol (">", "!=") only says what the symbol is called ("Greater than"): one cell of an
@@ -172,15 +176,15 @@
         if (!cell || cell.length > MAX_CELL_CHARS || !quality().readable(cell) || cell.toLowerCase() === entity.toLowerCase()) return;
         if (borrows(cell, own) || MERGED_HEADER_RE.test(column) || CATCH_ALL_COLUMN_RE.test(column.trim())) return;
         // A bare row label ("1", "Type A") names nothing alone: the table's subject goes in front of it.
-        const bare = subject && /\d/.test(entity) && entity.split(/\s+/).length <= 2;
-        const needsSubject = qualify(entity) || (specificSubject && TIME_DEPEND_COL_RE.test(column));
-        const about = needsSubject && !bare && !entity.toLowerCase().includes(subject.toLowerCase()) ? `${entity} (${subject})` : entity;
-        const named = bare ? `${subject} ${entity}` : about;
+        const bare = qualSubject && /\d/.test(entity) && entity.split(/\s+/).length <= 2;
+        const needsSubject = Boolean(langTag) || qualify(entity) || (specificSubject && (TIME_DEPEND_COL_RE.test(column) || hasTimeDepend));
+        const about = needsSubject && !bare && !entity.toLowerCase().includes(qualSubject.toLowerCase()) ? `${entity} (${qualSubject})` : entity;
+        const named = bare ? `${qualSubject} ${entity}` : about;
         out.push({
           front: `${named} — ${column}`, back: cell, category: 'Comparison', kind: 'concept', subject: entity, sourceKind: 'table',
           // The whole row and the header ride along: a question asked down a column checks every cell of the other
           // rows and names the column its stem value sits in (table-questions.js).
-          table: { entity: named, column, columnIndex: i + 1, key, header: [...header], row: [...row], ...(specificSubject ? { subject } : {}) },
+          table: { entity: named, column, columnIndex: i + 1, key, header: [...header], row: [...row], ...(specificSubject ? { subject: qualSubject } : {}) },
         });
       });
     }

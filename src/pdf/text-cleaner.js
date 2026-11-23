@@ -22,9 +22,17 @@
   const getTracker = () => need('scopeBlocks', './scope-blocks.js');
   const getTables = () => need('tableGrid', './table-grid.js');
 
+  /** Protects literal prose currency while letting unwrapProse clean valid math spans. */
+  function unwrapProseSafe(raw) {
+    const blocks = getBlocks();
+    const tex = getTex();
+    if (blocks && blocks.unwrapProseSafe) return blocks.unwrapProseSafe(raw, tex);
+    return tex ? tex.unwrapProse(raw) : raw;
+  }
+
   const NOISE_LINE_RE = /^(?:Figure|Table)\s+(?:[A-Z]\.)?\d+(?:\.\d+)?\b/i;
   // line.kind values (line-kinds.js) that never enter scope.text; code is kept, as a fenced block
-  const QUARANTINED_KINDS = new Set(['caption', 'folio', 'url', 'objective', 'biography']);
+  const QUARANTINED_KINDS = new Set(['caption', 'folio', 'url', 'objective', 'biography', 'homework']);
 
   function stripPublisherBoilerplate(text) {
     const nf = getNoiseFilter();
@@ -65,8 +73,21 @@
     let inOpenerObjectives = false;
     let recentProse = [];
     let box = null; // sidebar box being skipped: { top, bottom, x0 }
+    let curPageNumber = null;
+    const pendingMargins = [];
+    const flushPendingMargins = () => {
+      while (pendingMargins.length) {
+        const pm = pendingMargins.shift();
+        tr.setPage(pm.pageNumber);
+        tr.marginNotes(pm.rows);
+      }
+      if (curPageNumber !== null) tr.setPage(curPageNumber);
+    };
     const flushCode = () => tr.flushCode();
-    const flushBlock = () => tr.flushBlock();
+    const flushBlock = () => {
+      tr.flushBlock();
+      flushPendingMargins();
+    };
     const startBlock = (heading, line, page, pageTitle) =>
       tr.start(heading, line, page, recentProse.length ? Math.min(...recentProse) : null, pageTitle);
 
@@ -104,6 +125,7 @@
       recentProse = [];
       flushCode();
       const pageNumber = page.pageNumber;
+      curPageNumber = pageNumber;
       tr.setPage(pageNumber);
       const marginRows = [];
       const labels = lb ? lb.alignMarginLabels(page.lines || []) : { byMain: new Map(), used: new Set() };
@@ -123,8 +145,14 @@
           emittedTables.add(table);
           if (!inExercises) continue;
         }
-        const unwrapped = getTex() ? getTex().unwrapProse(line.formattedText || line.text) : line.formattedText || line.text;
-        const raw = sl.stripPromo(stripPublisherBoilerplate(lk ? lk.stripCredits(unwrapped) : unwrapped));
+        const unwrapped = unwrapProseSafe(line.formattedText || line.text);
+        let raw = sl.stripPromo(stripPublisherBoilerplate(lk ? lk.stripCredits(unwrapped) : unwrapped));
+        if (line.__trimHomeworkTail && raw.endsWith(line.__trimHomeworkTail)) {
+          raw = raw.slice(0, raw.length - line.__trimHomeworkTail.length).trim();
+        }
+        if (line.__trimHomeworkHead && raw.startsWith(line.__trimHomeworkHead)) {
+          raw = raw.slice(line.__trimHomeworkHead.length).trim();
+        }
         const plain = raw.replace(/\*\*/g, '').trim();
         const hasTeX = raw.includes('$') || Boolean(line.hasMath);
         if (!plain || (plain.length < 2 && !hasTeX && !line.isCode)) continue;
@@ -156,7 +184,7 @@
 
         // Sidebar boxes (technology pitfalls, explorations): skip the header and every line stacked under it
         if (sl.isBoxHeader(plain)) {
-          if (!line.isMargin) flushBlock();
+          if (!line.isMargin && !(blocks.isHigherRegionInterlude && blocks.isHigherRegionInterlude(tr.active, line, page))) flushBlock();
           box = line.isMargin || !Number.isFinite(line.topY) ? null : { top: line.topY, bottom: line.bottomY, x0: line.x0 };
           continue;
         }
@@ -198,7 +226,8 @@
         }
 
         // Numbered label ("Definition 1" in the margin beside this row, "**EXAMPLE 3**", "Syntax 5.1", "Proof:")
-        const label = labels.byMain.get(line) || (lb ? lb.matchLabelLine(line, bodySize) : null);
+        const label = labels.byMain.get(line) ||
+          (lb ? (lb.matchLabelLine(line, bodySize) || (blocks.matchFeatureLabel && blocks.matchFeatureLabel(line, bodySize))) : null);
         if (label) {
           const headTitle = lb.headingFor(label, lb.stripLabel(raw, label));
           startBlock(headTitle.heading, line, page, pageTitle);
@@ -219,8 +248,13 @@
         }
 
         if (tr.active) {
-          if (blocks.ends(tr.active, line, plain, page)) flushBlock();
-          else blocks.add(tr.active, line, raw, plain, page);
+          if (blocks.isHigherRegionInterlude && blocks.isHigherRegionInterlude(tr.active, line, page)) {
+            // Higher-Y callouts/diagram columns must not interrupt a sidebar block opening below them
+          } else if (blocks.ends(tr.active, line, plain, page)) {
+            flushBlock();
+          } else {
+            blocks.add(tr.active, line, raw, plain, page);
+          }
         }
         if (!tr.active && Number.isFinite(line.x0) && (line.wordCount || 0) >= 5 && !line.isCode) {
           recentProse = recentProse.concat(line.x0).slice(-3);
@@ -245,8 +279,16 @@
         for (const part of sl.splitEnumerated(raw)) emitter.push(line, part, tr.meta(kind));
       }
       flushCode();
-      // Margin notes stay with their page: after the page's main flow, as their own paragraphs
-      tr.marginNotes(marginRows);
+      // Margin notes stay with their page, except when a multi-page sidebar box continues across the page break
+      if (marginRows.length) {
+        if (tr.active && tr.active.kind === 'sidebar') pendingMargins.push({ pageNumber, rows: marginRows });
+        else {
+          flushPendingMargins();
+          tr.marginNotes(marginRows);
+        }
+      } else if (!tr.active) {
+        flushPendingMargins();
+      }
     }
     flushCode();
     flushBlock();

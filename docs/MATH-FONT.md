@@ -1,60 +1,49 @@
-# Math font: STIX Two
+# Typography & Self-Hosted Fonts
 
-Decision: **STIX Two Math** (symbols, operators, script and blackboard letters) with **STIX Two Text Italic / Bold**
-(true italic variables and `\mathbf`), self-hosted, wired through `--font-math` and `--font-math-italic` in
-`styles/math.css`.
+PDF Study Suite uses a three-family self-hosted SIL OFL 1.1 typography system under `vendor/fonts/`:
 
-## Why
+1. **STIX Two Math & Text** (`vendor/fonts/stix-two/`): mathematical typesetting (`--font-math`, `--font-math-italic`) and editorial headings (`--font-head`) so display and section headings harmonize directly with textbook formulas.
+2. **Inter Variable** (`vendor/fonts/inter/`): UI controls and long-form reading prose (`--font-ui`, `--font-read`), using `font-optical-sizing: auto` and OpenType `cv05` (tailed lowercase `l`) + `cv08` (serifed uppercase `I`) so `I` / `l` / `1` stay unambiguous in STEM notes.
+3. **JetBrains Mono** (`vendor/fonts/jetbrains-mono/`): code blocks, inline code, timers, and math-line inputs (`--font-mono`).
+
+All `@font-face` rules use `font-display: swap` with `local()` checked before relative `url("../vendor/fonts/...") format("woff2")`, keeping zero off-origin network requests and graceful system fallbacks if font files are absent.
+
+## Why STIX Two for Math & Headings
 
 A math font has only an upright face; `font-style: italic` on it would be a synthesised slant. Variables therefore use
 a real italic text face from the same family (designed to match the math font), while operators, digits, functions
-and `\mathcal` stay upright in the math font.
+and `\mathcal` stay upright in the math font. Shipping `STIXTwoText-Regular.woff2` (400), `STIXTwoText-Italic.woff2` (400 italic),
+`STIXTwoText-SemiBold.woff2` (600), and `STIXTwoText-Bold.woff2` (700) covers every heading and math weight without browser synthesis.
 
 | Candidate | Licence | Official WOFF2 | Notes for this app |
 |---|---|---|---|
-| STIX Two Math (+ Text) | SIL OFL 1.1 | Yes, in repo at tag v2.13 (`fonts/static_otf_woff2/`); math 552 KB, italic 147 KB, bold 146 KB | Times-like but with sturdier strokes and a larger x-height, so it holds up at 15-18px and at 0.72em scripts; full Greek, script (U+1D49C), blackboard bold, very wide symbol coverage; true italic and bold companions exist |
-| Libertinus Math | SIL OFL 1.1 | Releases are zip/OTF; no WOFF2 in repo | Elegant but lighter and calligraphic; thin hairlines suffer at small sizes in dark theme |
-| Latin Modern Math | GUST Font Licence (OFL-like) | OTF only from GUST | The TeX look, but thin strokes and small x-height read poorly on screens at 15px; ~700 KB |
-| Fira Math | SIL OFL 1.1 | OTF in repo | Sans math; sits well beside the UI sans but its italic variables and Greek are less textbook-like, and coverage of calligraphic forms is thinner |
-| New Computer Modern Math | GUST Font Licence / OFL variants | OTF on CTAN | Latin Modern with more weights and coverage; same screen-thinness issue, larger files |
-
-Caveat: this comparison is by design knowledge and the official pages, not rendered side by side in the app (no font
-files were downloaded, by rule). STIX Two was chosen for screen legibility, the in-repo official WOFF2 files, the
-OFL licence and the matching italic. If the owner prefers another look after fetching, only the `@font-face` and
-fetch table change.
+| STIX Two Math (+ Text) | SIL OFL 1.1 | Yes, in repo at tag v2.13 (`fonts/static_otf_woff2/`) | Sturdier strokes and large x-height hold up at 15–18px and 0.72em scripts; full Greek, script (`U+1D49C`), blackboard bold, and matching Regular/Italic/SemiBold/Bold text faces |
+| Libertinus Math | SIL OFL 1.1 | Releases are zip/OTF; no WOFF2 in repo | Lighter hairlines suffer at small sizes in dark theme |
+| Latin Modern Math | GUST Font Licence | OTF only from GUST | Thin strokes and small x-height read poorly on screens at 15px |
+| Fira Math | SIL OFL 1.1 | OTF in repo | Sans math with thinner calligraphic coverage |
+| New Computer Modern Math | GUST / OFL | OTF on CTAN | Same screen-thinness issue, larger files |
 
 ## Wiring
 
-- `@font-face` families `"PDF Study Math"` (Math Regular), `"PDF Study Math Text"` (Italic 400, Bold 700), each with
-  `local()` first, then `url("../vendor/fonts/stix-two/...woff2")`, `font-display: swap`.
-- `--font-math`: "PDF Study Math", "STIX Two Math", "Cambria Math", "Latin Modern Math", "Noto Sans Math",
-  "STIX Two Text", Cambria, "Times New Roman", Times, serif.
-- `--font-math-italic`: "PDF Study Math Text", "STIX Two Text", Cambria, "Times New Roman", Times, serif.
-- A missing file gives a quiet 404 and the next family; layout does not depend on the font (no fixed widths).
-- `.math-cal`: the renderer maps `\mathcal{A}` capitals to Mathematical Script code points (with the Letterlike
-  exceptions ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ); the CSS uses `var(--font-math)`. No script or cursive font anywhere.
+- **`styles/tokens.css`:**
+  - `@font-face` `"PDF Study Sans"` (`100 900` normal and italic) -> `vendor/fonts/inter/InterVariable*.woff2` (`cv05`, `cv08` enabled).
+  - `@font-face` `"PDF Study Mono"` (`400 normal`, `400 italic`, `600 normal`, `700 normal`) -> `vendor/fonts/jetbrains-mono/JetBrainsMono-*.woff2`.
+  - `--font-ui` / `--font-read`: `"PDF Study Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, ...`
+  - `--font-head`: `"PDF Study Math Text", "STIX Two Text", Georgia, Cambria, serif`
+  - `--font-mono`: `"PDF Study Mono", "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace`
+- **`styles/math.css`:**
+  - `@font-face` `"PDF Study Math"` (`400 normal`) -> `vendor/fonts/stix-two/STIXTwoMath-Regular.woff2`.
+  - `@font-face` `"PDF Study Math Text"` (`400 normal`, `400 italic`, `600 normal`, `700 normal`) -> `vendor/fonts/stix-two/STIXTwoText-*.woff2`.
+  - `--font-math` and `--font-math-italic` bind `"PDF Study Math"` and `"PDF Study Math Text"`.
+  - `.math-cal`: `math-renderer.js` maps `\mathcal{A}` capitals to Mathematical Script code points (with Letterlike exceptions `ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ`); CSS uses `var(--font-math)`.
 
-## Fetching and checksums
+## Fetching and Checksums
 
-`python tools/fetch-math-font.py [--dry-run]` downloads from `raw.githubusercontent.com` at pinned commit
-`37308d44583ef882dc8b544aaa2e80ac8c406ebf` (tag v2.13) and verifies each file against the **git blob SHA-1 and size**
-that GitHub's contents API publishes for that tag (not SHA-256; that is all the official source provides). It also
-fetches `OFL.txt`, overwriting the committed copy byte-exact. On mismatch it deletes the partial file and exits 1. The
-`--trust-on-first-use` flag exists for any future table row without a published checksum.
-
-The values in the script were read through a summarising fetch of the API, so run
-`gh api repos/stipub/stixfonts/contents/fonts/static_otf_woff2?ref=v2.13` once to confirm them; a wrong value
-makes the script fail closed rather than install anything.
+`python tools/fetch-math-font.py [--dry-run]` downloads every `.woff2` file and `OFL.txt` over `https://` from pinned 40-hex commits on `raw.githubusercontent.com` and verifies **byte size**, **git blob SHA-1**, and **SHA-256** before moving files into place. On any mismatch it deletes the partial `.part` file and exits `1`.
 
 ## Sources
 
-- Repo and releases: https://github.com/stipub/stixfonts (tag v2.13, commit above)
-- Licence at tag: https://raw.githubusercontent.com/stipub/stixfonts/v2.13/OFL.txt
-- Contents API: https://api.github.com/repos/stipub/stixfonts/contents/fonts/static_otf_woff2?ref=v2.13
+- STIX Two (`v2.13`, commit `37308d44583ef882dc8b544aaa2e80ac8c406ebf`): https://github.com/stipub/stixfonts
+- Inter (`v4.1`, commit `e3a3d4c57d5ecc01453a575621882a384c1995a3`): https://github.com/rsms/inter
+- JetBrains Mono (`v2.304`, commit `cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9`): https://github.com/JetBrains/JetBrainsMono
 - SIL OFL 1.1 and FAQ: https://openfontlicense.org/ and https://scripts.sil.org/OFL
-- Alternatives: https://github.com/alerque/libertinus, https://www.gust.org.pl/projects/e-foundry/lm-math,
-  https://github.com/firamath/firamath, https://ctan.org/pkg/newcomputermodern
-
-Note: the committed `OFL.txt` is the byte-exact official file (git blob `96aa460dcb14080b868f0d389867ddfbd54e785f`
-at the pinned commit); the fetch script re-downloads and re-verifies it. The three `.woff2` files are committed
-beside it. Rendering was checked from browser screenshots in the light and dark themes and at 390px wide.

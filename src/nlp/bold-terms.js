@@ -34,15 +34,21 @@
    */
   function definesTerm(plain, term) {
     const t = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/s$/, '') + '(?:s|es)?';
-    const after = new RegExp(
-      `\\b(?:called|termed|named|known\\s+as|referred\\s+to\\s+as|denoted(?:\\s+by)?|is|are|be)\\s+(?:said\\s+to\\s+(?:be|have)\\s+)?(?:(?:a|an|the)\\s+)?${t}\\b`,
+    const named = new RegExp(
+      `\\b(?:called|termed|named|known\\s+as|referred\\s+to\\s+as|denoted(?:\\s+by)?|(?:is|are|be)\\s+said\\s+to\\s+(?:be|have))\\s+(?:(?:a|an|the)\\s+)?${t}\\b`,
       'i'
     );
+    const definite = new RegExp(`\\b(?:is|are)\\s+(?:the\\s+)?${t}\\b`, 'i');
+    const indefDef = new RegExp(
+      `^(?:[A-Z][a-z]+(?:\\s+[a-z]+)?,\\s+)?(?:An?|Each|Every|Any|Such\\s+an?)\\b[^.;]*\\bis\\s+an?\\s+${t}\\b`,
+      'i'
+    );
+    const mathPred = new RegExp(`[=$][^.;]*\\b(?:is|are)\\s+an?\\s+${t}\\b`, 'i');
     const before = new RegExp(
       `^(?:[A-Z][a-z]+(?:\\s+[a-z]+)?,\\s+)?(?:(?:the|a|an)\\s+)?${t}\\b(?:\\s*\\([^)]*\\))?\\s+(?:is|are|refers|means|denotes|describes|consists)\\b`,
       'i'
     );
-    return after.test(plain) || before.test(plain) || new RegExp(`\\bthe\\s+term\\s+${t}\\b`, 'i').test(plain);
+    return named.test(plain) || definite.test(plain) || indefDef.test(plain) || mathPred.test(plain) || before.test(plain) || new RegExp(`\\bthe\\s+term\\s+${t}\\b`, 'i').test(plain);
   }
 
   function cleanTerm(raw) {
@@ -202,14 +208,17 @@
         out.push({ term: /^[a-z]/.test(named) ? named[0].toUpperCase() + named.slice(1) : named, back: answer, strength });
       };
       const find = (source, flags = 'i') => plain.match(new RegExp(source, flags));
-      const reverse = find(`^(.{12,220}?)\\s+(?:is|are)\\s+(?:(?:the|an?)\\s+)?${t}\\.?$`);
+      // Definite reverse identification ("X is the dispatcher"), never bare class membership ("A and B are a lesion").
+      const reverse = find(`^(.{12,220}?)\\s+(?:is|are)\\s+(?:the\\s+)?${t}\\.?$`);
       const after = find(`${t}${OPTIONAL_ABBR}(?::\\s+|,\\s+(?=(?:in\\s+which|which|where|whereby|an?|the)\\s))([^;]{12,260})$`);
       const inner = find(`\\b(?:an?|the)\\s+${t}${OPTIONAL_ABBR}\\s+(?:is|are)\\s+((?:an?|the|any)\\s+[^;.]{8,220})`);
       const condition = find(`(?:^|[\\s,])${t}\\s+((?:if|when)\\s+[^,;.]{8,160})`);
       const definedAs = find(`\\bdefine[sd]?\\s+(?:the\\s+|an?\\s+)?${t}${OPTIONAL_ABBR}\\s+(?:as|to\\s+be)\\s+([^;.]{8,220})`);
       // The verb follows the term in lower case; a capital means a label glued to the next sentence ("**Problem Statement** The ...").
       const leads = find(`^(?:(?:A|An|The|Under|In|With|During)\\s+)?${t}${OPTIONAL_ABBR}\\s+[a-z(]`);
-      const introduced = find(`\\ban?\\s+${t}(?![\\w-])`);
+      const instancePred = find(`\\b(?:are|was|were)\\s+an?\\s+${t}(?:[.,;!?]|$)`) ||
+        (!/^(?:[A-Z][a-z]+,\s+)?(?:An?|Each|Every|Any|Such)\s/i.test(plain) && find(`\\bis\\s+an?\\s+${t}(?:[.,;!?]|$)`));
+      const introduced = !instancePred && find(`\\ban?\\s+${t}(?![\\w-])`);
 
       if (reverse && !dangling) push(quality.tidyClause(reverse[1]), 3.5);
       else if (after) push(quality.tidyClause(after[1]), 3.5); // the clause stands on its own, whatever opens the sentence

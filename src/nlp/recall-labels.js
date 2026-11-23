@@ -140,14 +140,16 @@
   function casePrompt(label, subject, place, slide) {
     const parentNode = place.ancestors[0];
     const parent = parentNode ? String(parentNode.text).replace(/[:\s]+$/, '') : String(slide.title || '');
+    if (/(?:\.{2,}|…+)\s*$/.test(parent.trim())) return '';
     const tidyParent = subjects().tidySubject(parent);
     const named = aspectOf(tidyParent);
     if (!(named || isAspect(tidyParent) || namesSet(tidyParent)) || !isCase(label) || !parallel(label, place)) return '';
     const l = lower(label);
+    const headPhrase = lower(tidyParent).replace(/^(?:the|an?)\s+/i, '');
     let phrase;
     if (PREPOSITION_RE.test(label)) {
-      if (named && !parentNode) phrase = `${lower(tidyParent)} ${l}`;
-      else if (subject) phrase = `${lower(tidyParent)} ${connector(subject)} ${subject} ${l}`;
+      if (named && !parentNode) phrase = `${headPhrase} ${l}`;
+      else if (subject) phrase = `${headPhrase} ${connector(subject)} ${subject} ${l}`;
       else return '';
     } else if (named && !parentNode && MEMBER_ASPECT_RE.test(named)) {
       const parentCtx = lower(String(tidyParent).replace(/:\s*\d+%?$/, '').replace(/\s+\d+%$/, '').trim());
@@ -158,9 +160,9 @@
     } else if (parentNode && !subject) {
       return '';
     } else if (parentNode) {
-      phrase = `${lower(tidyParent)} ${connector(subject)} ${subject} for ${l}`;
+      phrase = `${headPhrase} ${connector(subject)} ${subject} for ${l}`;
     } else {
-      phrase = `${lower(tidyParent)} for ${l}`;
+      phrase = `${headPhrase} for ${l}`;
     }
     const n = countOf(place);
     if (n >= MIN_LIST_ITEMS) return `List the ${phrase} (${n} points).`;

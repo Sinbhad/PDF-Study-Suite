@@ -192,6 +192,21 @@ function fontSizeTests() {
     ['Each trunk splits into two divisions.', 0.9, 60, 180, 420, { box: { x: 60, y: 180, w: 420, h: 22 } }],
   ]);
   check('level page: sizes come from the boxes', ocr.toPageLines(level, { width: W, height: H }).map((l) => l.fontSize).join() === '16,11,11');
+
+  // mixed/paths keeps OCR lines falling within readBoxes and filters stray text outside them
+  const pathsPage = {
+    pageNumber: 4,
+    width: W,
+    height: H,
+    lines: [typedLine('Typed heading on slide', 40, 40, 220)],
+    wordCount: 4,
+    ink: { needsRecognition: true, reason: 'mixed', mixed: 'paths', readBoxes: [{ x: 480, y: 150, w: 260, h: 120 }] },
+  };
+  ocr.applyToPage(pathsPage, resultOf(4, [
+    ['Margin note beside diagram.', 0.91, 490, 180, 240],
+    ['Stray label outside cluster.', 0.92, 60, 420, 220],
+  ]));
+  check('mixed paths: keeps lines inside readBoxes and drops lines outside', pathsPage.lines.length === 2 && pathsPage.lines.some((l) => l.text === 'Margin note beside diagram.') && !pathsPage.lines.some((l) => l.text.includes('Stray label')));
 }
 
 for (const [name, fn] of [['rule', ruleTests], ['strip', stripTests], ['photo slide', photoSlideTests], ['held or picture', heldOrPictureTests], ['font size', fontSizeTests]]) {

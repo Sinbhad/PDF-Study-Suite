@@ -49,6 +49,7 @@
       wordCount: clean ? clean.split(/\s+/).length : 0,
       pageWidth: opts.pageWidth || PAGE_W,
       pageHeight: opts.pageHeight || PAGE_H,
+      ...(opts.column !== undefined ? { column: opts.column } : {}),
     };
   }
 
@@ -167,6 +168,55 @@
       JSON.stringify(thm));
     check('consecutive isCode lines wrapped in indented ``` fence',
       /```\ndef binarySearch\(A, x\):\n {2}low = 0\n {2}return low\n```/.test(res.text), res.text);
+
+    // Multi-page sidebar boxes keep full bodies across higher-Y interlude columns, margin notes, and 8pt box bodies
+    const sp1 = pg(10, [
+      ln('**Special Topic 2.2**', { y: 590, x0: 105, fontSize: 10, isBold: true, column: 0 }),
+      ln('**Switch Branching**', { y: 606, x0: 105, fontSize: 10, isBold: true, column: 0 }),
+      ln('An alternative chain can use a switch statement. For example,', { y: 625, x0: 140, fontSize: 9.5, column: 0 }),
+      ln('**EXAMPLE CODE**', { y: 550, x0: 49, x1: 129, fontSize: 9, isBold: true, column: 1 }),
+      ln('Test general conditions after specific ones.', { y: 280, x0: 45, x1: 118, fontSize: 7.5, isMargin: true, column: 1 }),
+    ]);
+    const sp2 = pg(11, [
+      ln('`switch (d) {`', { y: 64, x0: 170, fontSize: 7.5, isCode: true }),
+      ln('`case 1: break;`', { y: 74, x0: 182, fontSize: 7.5, isCode: true }),
+      ln('`}`', { y: 84, x0: 170, fontSize: 7.5, isCode: true }),
+      ln('Each case should end with break so control never falls through accidentally.', { y: 100, x0: 160, fontSize: 9.5 }),
+      ln('**2.3 Loops**', { y: 150, x0: 63, fontSize: 18, isBold: true }),
+    ]);
+    const sbOut = S.textCleaner.processSectionPages([sp1, sp2]);
+    const spBlk = sbOut.blocks.find((b) => /Special Topic 2\.2/.test(b.title));
+    check('Special Topic sidebar survives interlude box and margin note across page break',
+      spBlk && /switch statement/.test(spBlk.body) && /never falls through accidentally/.test(spBlk.body) && !/Loops/.test(spBlk.body),
+      JSON.stringify(sbOut.blocks));
+
+    const csPg1 = pg(12, [
+      ln('Computing & Society 2.1 System Hardening', { y: 500, x0: 123, fontSize: 12, isBold: false, column: 0 }),
+      ln('First paragraph of the society feature box in 8pt font.', { y: 522, x0: 123, fontSize: 8, column: 0 }),
+    ]);
+    const csPg2 = pg(13, [
+      ln('Column one continues the narrative cleanly.', { y: 64, x0: 45, fontSize: 8, column: 1 }),
+      ln('Column two advances to multi-factor checks.', { y: 64, x0: 205, fontSize: 8, column: 2 }),
+    ]);
+    const csOut = S.textCleaner.processSectionPages([csPg1, csPg2]);
+    const csBlk = csOut.blocks.find((b) => /Computing & Society 2\.1/.test(b.title));
+    check('Computing & Society 12pt unbolded feature captures 8pt multi-column body across pages',
+      csBlk && /First paragraph/.test(csBlk.body) && /Column two advances/.test(csBlk.body), JSON.stringify(csOut.blocks));
+
+    // Inline wrapped homework directives and symbol accessibility captions are quarantined cleanly
+    const qPg = pg(14, [
+      ln('Below each symbol, a descriptive title, which is not part of the symbol, is given.', { y: 100, x0: 72 }),
+      ln('Understand keys well. Work through Review', { y: 140, x0: 72 }),
+      ln('Questions 3.5 and 3.6 and the case questions', { y: 152, x0: 72 }),
+      ln('at the end of the chapter. Ask your instructor for help if', { y: 164, x0: 72 }),
+      ln('necessary. Determinant uniqueness matters here.', { y: 176, x0: 72 }),
+    ]);
+    S.lineKinds.tagPage(qPg);
+    const qOut = S.textCleaner.processSectionPages([qPg]);
+    check('inline homework prompts and symbol accessibility captions leave scope.text while adjacent prose stays',
+      /Understand keys well\./.test(qOut.text) && /Determinant uniqueness matters here\./.test(qOut.text) &&
+      !/Work through Review|Questions 3\.5|Ask your instructor|descriptive title|not part of the symbol/.test(qOut.text),
+      JSON.stringify(qOut.text));
   }
 
   function checkClassifierAndSlides(S, check) {
@@ -242,6 +292,22 @@
     const clvl = (t) => (cs.find((b) => b.text === t) || {}).level;
     check('small left diagram caption never shifts heading to L1 or creates orphan leading L1',
       clvl('Top group item') === 0 && clvl('Pump Calibration') === 0 && clvl('Zero pressure gauge') === 1, JSON.stringify(cs));
+
+    // Sibling nesting guards: sub-o splitting, FAR_GAP tier reset, textX0 max alignment, side-note deferral, and column isolation
+    const sl2 = S.slideExtractor.extractSlidePage(pg(8, [
+      ln('Case Study', { y: 40, x0: 40, fontSize: 36, isBold: true, pageWidth: 960, pageHeight: 540 }),
+      ln('o Phase one', { y: 110, x0: 80, fontSize: 22, hasBullet: true, pageWidth: 960, pageHeight: 540 }),
+      ln('o Alpha step o Beta step', { y: 145, x0: 110, fontSize: 22, pageWidth: 960, pageHeight: 540 }),
+      ln('• Category A', { y: 210, x0: 500, x1: 660, fontSize: 24, hasBullet: true, pageWidth: 960, pageHeight: 540 }),
+      ln('• Category B', { y: 310, x0: 560, x1: 740, fontSize: 24, hasBullet: true, pageWidth: 960, pageHeight: 540 }),
+      ln('• Sub detail 1', { y: 345, x0: 590, x1: 760, textX0: 620, fontSize: 20, hasBullet: true, pageWidth: 960, pageHeight: 540 }),
+      ln('• Sub detail 2', { y: 375, x0: 590, x1: 750, textX0: 610, fontSize: 20, hasBullet: true, pageWidth: 960, pageHeight: 540 }),
+    ], 960, 540)).nestedBullets;
+    const lv = (t) => (sl2.find((b) => b.text === t) || {}).level;
+    check('inline "o " sub-bullets split, FAR_GAP resets tier baseline, and deeper bullet siblings match level',
+      sl2.some((b) => b.text === 'Alpha step') && sl2.some((b) => b.text === 'Beta step') &&
+      lv('Category B') === 0 && lv('Sub detail 1') === 1 && lv('Sub detail 2') === 1,
+      JSON.stringify(sl2.map((b) => [b.level, b.text])));
   }
 
   function runStructureChecks() {

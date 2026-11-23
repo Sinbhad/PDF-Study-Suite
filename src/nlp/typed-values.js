@@ -70,7 +70,7 @@
       // The blank's own clause must say what the value is ("Survives ________ in water"); "...; ________" or "________+"
       // says nothing, and a line that leans on another ("This is still not ...") cannot stand alone.
       const clause = blanked.split(/\s*[;:–—]\s*|\s+o\s+/).find((c) => c.includes('________')) || '';
-      if (/^\s*\+/.test(after) || words(clause.replace('________', '')).length < MIN_LINE_WORDS) continue;
+      if (/^\s*\+/.test(after) || /^\s*(?:to|-|–)\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(after) || words(clause.replace('________', '')).length < MIN_LINE_WORDS) continue;
       if (dep('typedQuestions', './typed-questions.js').HEDGE_RE.test(line) || sn().hasUnresolvedReference(blanked) || sn().hasExtractionDebris(line)) continue;
       out.push({ line: blanked, value });
     }
@@ -91,17 +91,19 @@
       // A labelled value ("Goats: 4-5 mg/kg") is asked only under a front that names the quantity ("toxic doses").
       for (const { label, value } of QUANTITY_RE.test(front) ? labelled : []) {
         const asked = label ? `${front} — ${label}` : front;
+        const lineSource = `${asked}: ${value}`;
         out.push(shape().make({
           badge: 'Type the Answer • Number', question: `${asked}: type the value with its unit.`, answer: value, form: 'number',
-          explanation: `${asked}: ${value}`, subject, source, factKey: `n|${norm(asked)}`, page: pageOf(card),
+          explanation: lineSource, subject, source: lineSource, factKey: `n|${norm(asked)}`, page: pageOf(card),
         }));
       }
       if (labelled.length) continue;
+      const displayFront = front.replace(/^[a-z]/, (c) => c.toUpperCase());
       for (const { line, value } of blankedNumbers(card, front)) {
         const noun = /\d\s*(?:-|–|\bto\b)\s*\d/i.test(value) ? 'range' : 'value';
         const lineSource = `${front}: ${line.replace('________', value)}`;
         out.push(shape().make({
-          badge: 'Type the Answer • Number', question: `${front}: type the missing ${noun} with its unit.\n"${line}"`, answer: value, form: 'number',
+          badge: 'Type the Answer • Number', question: `${displayFront}: type the missing ${noun} with its unit.\n"${line}"`, answer: value, form: 'number',
           explanation: lineSource, subject, source: lineSource, factKey: `n|${norm(front)}|${norm(line)}`, page: pageOf(card),
         }));
       }
@@ -191,6 +193,45 @@
       answer: letter(value), accept: bool ? [] : [value ? 'true' : 'false'], form: 'truth',
       explanation: `With ${given}: $${le().render(ast.a, style)}$ is ${letter(le().evaluate(ast.a, env))}, $${le().render(ast.b, style)}$ is ${letter(le().evaluate(ast.b, env))}, so $${tex}$ is ${letter(value)}.`,
       factKey: `w|truth-typed|${tex}|${JSON.stringify(env)}`,
+      ruleFamily: 'truth-typed',
+    });
+  }
+
+  function arrayMaxTyped(cards, variant) {
+    const c = (cards || []).find((x) => x && x.rule && x.rule.algorithm === 'bounds');
+    if (!c) return null;
+    const len = variant % 2 ? 12 : 7;
+    const pageNote = c.rule.page ? ` (p. ${c.rule.page})` : '';
+    return shape().make({
+      badge: 'Type the Answer • Number',
+      question: `Given \`int[] items = new int[${len}];\`, type the highest valid index.`,
+      answer: String(len - 1),
+      form: 'number',
+      explanation: `Valid array indices run from 0 through ${len} - 1 = ${len - 1}${pageNote}.`,
+      subject: 'Array indexing',
+      source: `array-bounds-typed:${len}`,
+      factKey: `tw|arr-max|${len}`,
+      page: c.rule.page || null,
+    });
+  }
+
+  function cartesianTyped(cards, seed, variant) {
+    const c = (cards || []).find((x) => x && x.rule && x.rule.subtype === 'cartesian');
+    if (!c) return null;
+    const a = 3 + ((seed + variant) % 3);
+    const b = 4 + (variant % 2);
+    const prod = a * b;
+    const pageNote = c.rule.page ? ` (p. ${c.rule.page})` : '';
+    return shape().make({
+      badge: 'Type the Answer • Number',
+      question: `If finite set $A$ has ${a} elements and set $B$ has ${b} elements, how many ordered pairs are in $A \\times B$?`,
+      answer: String(prod),
+      form: 'number',
+      explanation: `$|A \\times B| = |A| \\cdot |B| = ${a} \\times ${b} = ${prod}${pageNote}$.`,
+      subject: 'Cartesian product',
+      source: `cartesian-typed:${a}x${b}`,
+      factKey: `tw|cart|${a}x${b}`,
+      page: c.rule.page || null,
     });
   }
 
@@ -198,10 +239,14 @@
     const seed = ctx.seed || 0;
     const variant = ctx.variant || 0;
     const ruled = (kind) => (cards || []).filter((c) => c && c.rule && c.rule.kind === kind);
+    const latches = dep('workedLatches', './worked-latches.js');
     return [
       truthTyped(ruled('operator'), seed, variant),
       ...ruled('bitwise').map((c) => bitwiseTyped(c, seed, variant)),
       ...ruled('count').map((c) => countTyped(c, seed, variant)),
+      arrayMaxTyped(ruled('array'), variant),
+      cartesianTyped(ruled('set-extra'), seed, variant),
+      ...(latches ? latches.typed(ruled('latch'), { seed, variant }) : []),
     ].filter(Boolean);
   }
 

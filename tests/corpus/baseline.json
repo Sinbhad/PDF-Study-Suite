@@ -9,8 +9,8 @@
    "generated": 17,
    "quiz": 10,
    "test": 7,
-   "defective": 1,
-   "defectPct": 5.9,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
     "count": 0,
     "of": 7,
@@ -24,10 +24,7 @@
     "quiz": 3,
     "test": 0
    },
-   "lints": {
-    "whole_block_stem": 1,
-    "stem_debris": 1
-   },
+   "lints": {},
    "flashcards": 18,
    "per1000": 29.1,
    "gold": {
@@ -56,14 +53,14 @@
    "kind": "pdf",
    "words": 261,
    "requested": 30,
-   "generated": 19,
+   "generated": 18,
    "quiz": 10,
-   "test": 9,
-   "defective": 1,
-   "defectPct": 5.3,
+   "test": 8,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
     "count": 0,
-    "of": 9,
+    "of": 8,
     "review": 4
    },
    "recall": {
@@ -72,13 +69,11 @@
    },
    "typed": {
     "quiz": 4,
-    "test": 4
+    "test": 3
    },
-   "lints": {
-    "garbled_token": 1
-   },
+   "lints": {},
    "flashcards": 17,
-   "per1000": 72.8,
+   "per1000": 69,
    "gold": {
     "hit": 15,
     "total": 15,
@@ -99,11 +94,11 @@
    "kind": "text",
    "words": 443,
    "requested": 30,
-   "generated": 9,
-   "quiz": 5,
+   "generated": 8,
+   "quiz": 4,
    "test": 4,
-   "defective": 1,
-   "defectPct": 11.1,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
     "count": 0,
     "of": 4,
@@ -114,14 +109,12 @@
     "test": 2
    },
    "typed": {
-    "quiz": 2,
+    "quiz": 1,
     "test": 2
    },
-   "lints": {
-    "typed_ambiguous_blank": 1
-   },
+   "lints": {},
    "flashcards": 8,
-   "per1000": 20.3,
+   "per1000": 18.1,
    "gold": {
     "hit": 9,
     "total": 16,
@@ -153,8 +146,8 @@
    "generated": 13,
    "quiz": 9,
    "test": 4,
-   "defective": 1,
-   "defectPct": 7.7,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
     "count": 0,
     "of": 4,
@@ -168,9 +161,7 @@
     "quiz": 3,
     "test": 0
    },
-   "lints": {
-    "tf_not_a_claim": 1
-   },
+   "lints": {},
    "flashcards": 14,
    "per1000": 25.9,
    "gold": {
@@ -193,11 +184,11 @@
    },
    "guess": {
     "n": 10,
-    "expected": 4.5,
-    "byChance": 3.5,
-    "accuracy": 45,
-    "chance": 35,
-    "tells": 4
+    "expected": 4.25,
+    "byChance": 3.75,
+    "accuracy": 42.5,
+    "chance": 37.5,
+    "tells": 5
    }
   },
   {
@@ -314,8 +305,8 @@
    "generated": 18,
    "quiz": 10,
    "test": 8,
-   "defective": 1,
-   "defectPct": 5.6,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
     "count": 0,
     "of": 8,
@@ -327,11 +318,9 @@
    },
    "typed": {
     "quiz": 1,
-    "test": 0
+    "test": 1
    },
-   "lints": {
-    "option_kind_tell": 1
-   },
+   "lints": {},
    "flashcards": 17,
    "per1000": 34.2,
    "gold": {
@@ -350,12 +339,12 @@
     ]
    },
    "guess": {
-    "n": 8,
-    "expected": 3,
-    "byChance": 3,
-    "accuracy": 37.5,
-    "chance": 37.5,
-    "tells": 4
+    "n": 7,
+    "expected": 2,
+    "byChance": 2.5,
+    "accuracy": 28.6,
+    "chance": 35.7,
+    "tells": 3
    }
   },
   {
@@ -366,12 +355,12 @@
    "generated": 14,
    "quiz": 10,
    "test": 4,
-   "defective": 1,
-   "defectPct": 7.1,
+   "defective": 0,
+   "defectPct": 0,
    "overlap": {
-    "count": 1,
+    "count": 0,
     "of": 4,
-    "review": 2
+    "review": 3
    },
    "recall": {
     "quiz": 2,
@@ -381,9 +370,7 @@
     "quiz": 6,
     "test": 1
    },
-   "lints": {
-    "quiz_test_overlap": 1
-   },
+   "lints": {},
    "flashcards": 11,
    "per1000": 28.3,
    "gold": {
@@ -489,11 +476,11 @@
    },
    "guess": {
     "n": 22,
-    "expected": 6.75,
-    "byChance": 7.25,
-    "accuracy": 30.7,
-    "chance": 33,
-    "tells": 7
+    "expected": 7.25,
+    "byChance": 7.75,
+    "accuracy": 33,
+    "chance": 35.2,
+    "tells": 9
    }
   }
  ],
@@ -502,47 +489,39 @@
   "documents": 10,
   "words": 4639,
   "requested": 300,
-  "generated": 157,
-  "quiz": 88,
-  "test": 69,
-  "defective": 6,
-  "defectPct": 3.8,
-  "lints": {
-   "whole_block_stem": 1,
-   "stem_debris": 1,
-   "garbled_token": 1,
-   "typed_ambiguous_blank": 1,
-   "tf_not_a_claim": 1,
-   "option_kind_tell": 1,
-   "quiz_test_overlap": 1
-  },
+  "generated": 155,
+  "quiz": 87,
+  "test": 68,
+  "defective": 0,
+  "defectPct": 0,
+  "lints": {},
   "overlap": {
-   "count": 1,
-   "of": 69,
-   "review": 34
+   "count": 0,
+   "of": 68,
+   "review": 35
   },
   "recall": {
    "quiz": 13,
    "test": 29
   },
   "typed": {
-   "quiz": 27,
+   "quiz": 26,
    "test": 9
   },
   "flashcards": 180,
-  "per1000": 33.8,
+  "per1000": 33.4,
   "gold": {
    "hit": 138,
    "total": 202,
    "pct": 68.3
   },
   "guess": {
-   "n": 79,
-   "expected": 25.5,
-   "byChance": 29,
-   "accuracy": 32.3,
-   "chance": 36.7,
-   "tells": 37
+   "n": 78,
+   "expected": 24.75,
+   "byChance": 29.25,
+   "accuracy": 31.7,
+   "chance": 37.5,
+   "tells": 39
   }
  }
 }

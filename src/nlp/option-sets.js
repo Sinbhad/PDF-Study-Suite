@@ -189,8 +189,29 @@
       seen.add(key);
       fitting.push(cand);
     }
-    const picked = pickBalanced(target, fitting, count, min);
+    const sameHeadDistractors = (list) => {
+      if (list.length < 3 || list.some((o) => String(o).split(/\s+/).length > 5) || mt().hasMathToken(target)) return false;
+      const headOf = (o) => stem(lastWord(o));
+      const ansHead = headOf(target);
+      const heads = list.map(headOf);
+      const shared = heads.filter((h) => heads.filter((x) => x === h).length >= 2);
+      return !heads.includes(ansHead) && shared.length === heads.length;
+    };
+    let picked = pickBalanced(target, fitting, count, min);
     if (!picked) return null;
+    if (sameHeadDistractors(picked)) {
+      const rest = fitting.filter((c) => !picked.includes(c));
+      const ansHead = stem(lastWord(target));
+      const swap = rest.find((c) => {
+        const candPicked = [...picked.slice(0, -1), c];
+        return !sameHeadDistractors(candPicked) && !lengthOutlier([target, ...candPicked]) && (stem(lastWord(c)) === ansHead || !picked.slice(0, -1).some((p) => stem(lastWord(p)) === stem(lastWord(c))));
+      }) || rest.find((c) => {
+        const candPicked = [...picked.slice(0, -1), c];
+        return !sameHeadDistractors(candPicked) && !lengthOutlier([target, ...candPicked]);
+      });
+      if (!swap) return null;
+      picked = [...picked.slice(0, -1), swap];
+    }
 
     // One leading case for the set. A capitalised term the source never lowers keeps its capital, and
     // then every option is capitalised so that it does not stand out. Otherwise the blank's position

@@ -38,21 +38,38 @@
     map.get(key).push(value);
   };
 
+  const NUMBERED_CALLOUT_RE = /^(?:Common\s+Error|Special\s+Topic|Programming\s+Tip|Syntax)\s+\d+(?:[.\-]\d+)+/i;
+
   /**
    * Each block goes under the heading whose paragraphs the extraction filed it in (blockId), else under the
    * heading whose text holds the block's opening words, else under the last heading on or before its page.
+   * For numbered callout sidebars printed near the end of a chapter section ("Common Error 5.2"), an explicit
+   * prose reference in an earlier subsection wins when the physical block location does not name it.
    */
   function blocks(split, list, pages) {
     const out = new Map();
     for (const b of list || []) {
       const probe = norm(`${b.title || ''} ${b.body || ''}`).slice(0, 40);
+      const bPage = b.pageNumber || b.page;
       // A note in the margin is read after its page's main text, so it is filed by where it is printed:
       // under the last heading above it on its page (or on an earlier page)
       const byPosition = b.kind === 'key-concept' && b.bbox ? besideHeading(split, pages, b.bbox) : null;
       const byId = byPosition || (b.id && split.find((s) => s.paragraphs.some((p) => p.blockId === b.id)));
       const byText = !byId && probe.length >= 12 && split.find((s) => s.paragraphs.some((p) => norm(p.text).includes(probe.slice(0, 24))));
-      const home = byId || byText || byPage(split, b.pageNumber || b.page);
-      if (home) add(out, closingBoxHome(split, home, b) || home, b);
+      let home = byId || byText || byPage(split, bPage);
+      const callout = b.kind === 'sidebar' && String(b.title || '').match(NUMBERED_CALLOUT_RE);
+      if (callout && home) {
+        const refRe = new RegExp(`\\b${callout[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![\\d.-]*\\d)`, 'i');
+        const proseMentionsHere = home.paragraphs.some((p) => p.kind === 'prose' && !p.blockId && refRe.test(String(p.text || '')));
+        if (!proseMentionsHere) {
+          const cited = namedIn(split, callout[0], bPage);
+          if (cited && cited.paragraphs.some((p) => p.kind === 'prose' && !p.blockId && refRe.test(String(p.text || ''))) &&
+            Math.abs((cited.page || 0) - (bPage || 0)) <= 6) {
+            home = cited;
+          }
+        }
+      }
+      if (home) add(out, (home === byId && closingBoxHome(split, home, b)) || home, b);
     }
     return out;
   }
@@ -92,13 +109,24 @@
     return naming.reduce((best, s) => (!best || gap(s) < gap(best) ? s : best), null);
   }
 
+  function tableInSection(split, t) {
+    const rowTokens = (t.header && t.header.length ? t.header : (t.rows && t.rows[0]) || []).map(norm).filter((c) => c.length >= 2);
+    const probe = rowTokens.slice(0, 4).join(' ').slice(0, 24);
+    const matchesText = (s) => {
+      if (probe.length >= 4 && s.paragraphs.some((p) => p.kind === 'table' && p.page === t.pageNumber && norm(p.text).includes(probe))) return true;
+      // Match section whose paragraphs contain the exact table header or rows as extracted lines (e.g., inside example)
+      return rowTokens.length >= 3 && s.paragraphs.some((p) => p.page === t.pageNumber && rowTokens.slice(0, 4).every((tok) => norm(p.text).includes(tok)));
+    };
+    return split.find(matchesText) || null;
+  }
+
   function tables(split, list, labelOf) {
     const out = new Map();
     for (const t of list || []) {
       const label = labelOf ? labelOf(t) : '';
-      const where = split.find((s) => s.paragraphs.some((p) => p.kind === 'table' && p.page === t.pageNumber &&
-        norm(p.text).includes(norm((t.rows && t.rows[0] && t.rows[0][0]) || '').slice(0, 20))));
-      const home = namedIn(split, label, t.pageNumber) || where || byPage(split, t.pageNumber);
+      const byName = namedIn(split, label, t.pageNumber);
+      const where = tableInSection(split, t);
+      const home = byName || where || byPage(split, t.pageNumber);
       if (home) add(out, home, t);
     }
     return out;

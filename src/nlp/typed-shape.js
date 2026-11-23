@@ -72,6 +72,7 @@
       shown: fields.shown || [], explanation: fields.explanation, skill: fields.skill || 'definition',
       subject: fields.subject || '', source: fields.source, factKey: fields.factKey, page, pageNumber: page,
       ...(fields.symbols ? { symbols: fields.symbols } : {}),
+      ...(fields.ruleFamily ? { ruleFamily: fields.ruleFamily } : {}),
       ...(checks ? { checks } : {}),
     };
   }

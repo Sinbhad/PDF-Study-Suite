@@ -6,21 +6,19 @@
    "kind": "pdf",
    "mode": "book",
    "scopeWords": 584,
-   "summaryWords": 608,
-   "ratioPct": 104.1,
+   "summaryWords": 646,
+   "ratioPct": 110.6,
    "sections": 6,
    "blocksAndTables": {
     "captured": 4,
     "expected": 4
    },
    "gold": {
-    "hit": 16,
+    "hit": 18,
     "total": 20,
-    "pct": 80,
+    "pct": 90,
     "missing": [
      "continuity",
-     "indeterminate form",
-     "binary heap",
      "Dijkstra's algorithm"
     ]
    },
@@ -28,17 +26,17 @@
     "mathDamage": 0,
     "boilerplate": 0,
     "cutFragments": 0,
-    "dupes": 7,
-    "duplicatePct": 38.9
+    "dupes": 0,
+    "duplicatePct": 0
    },
    "subscores": {
     "structure": 25,
     "blocksAndTables": 20,
-    "goldCoverage": 20,
+    "goldCoverage": 23,
     "lengthScaling": 2,
-    "cleanliness": 12
+    "cleanliness": 20
    },
-   "score": 79
+   "score": 90
   },
   {
    "id": "sample-slides",
@@ -169,8 +167,8 @@
    "kind": "text",
    "mode": "book",
    "scopeWords": 507,
-   "summaryWords": 148,
-   "ratioPct": 29.2,
+   "summaryWords": 153,
+   "ratioPct": 30.2,
    "sections": 0,
    "blocksAndTables": {
     "captured": 0,
@@ -200,25 +198,25 @@
     "mathDamage": 0,
     "boilerplate": 0,
     "cutFragments": 0,
-    "dupes": 1,
-    "duplicatePct": 12.5
+    "dupes": 0,
+    "duplicatePct": 0
    },
    "subscores": {
     "structure": 12,
     "blocksAndTables": 20,
     "goldCoverage": 9,
     "lengthScaling": 10,
-    "cleanliness": 17
+    "cleanliness": 20
    },
-   "score": 68
+   "score": 71
   },
   {
    "id": "linalg-eigen",
    "kind": "text",
    "mode": "book",
    "scopeWords": 500,
-   "summaryWords": 238,
-   "ratioPct": 47.6,
+   "summaryWords": 237,
+   "ratioPct": 47.4,
    "sections": 0,
    "blocksAndTables": {
     "captured": 0,
@@ -239,17 +237,17 @@
     "mathDamage": 0,
     "boilerplate": 0,
     "cutFragments": 0,
-    "dupes": 1,
-    "duplicatePct": 10
+    "dupes": 0,
+    "duplicatePct": 0
    },
    "subscores": {
     "structure": 25,
     "blocksAndTables": 20,
     "goldCoverage": 19,
     "lengthScaling": 10,
-    "cleanliness": 18
+    "cleanliness": 20
    },
-   "score": 92
+   "score": 94
   },
   {
    "id": "os-scheduling",
@@ -297,17 +295,17 @@
    "kind": "text",
    "mode": "book",
    "scopeWords": 494,
-   "summaryWords": 205,
-   "ratioPct": 41.5,
+   "summaryWords": 204,
+   "ratioPct": 41.3,
    "sections": 0,
    "blocksAndTables": {
     "captured": 0,
     "expected": 0
    },
    "gold": {
-    "hit": 8,
+    "hit": 9,
     "total": 19,
-    "pct": 42.1,
+    "pct": 47.4,
     "missing": [
      "Third Estate",
      "Declaration of the Rights of Man and of the Citizen",
@@ -315,7 +313,6 @@
      "Jacobins",
      "Maximilien Robespierre",
      "Committee of Public Safety",
-     "Reign of Terror",
      "Girondins",
      "Directory",
      "Napoleon Bonaparte",
@@ -326,17 +323,17 @@
     "mathDamage": 0,
     "boilerplate": 0,
     "cutFragments": 0,
-    "dupes": 1,
-    "duplicatePct": 11.1
+    "dupes": 0,
+    "duplicatePct": 0
    },
    "subscores": {
     "structure": 18,
     "blocksAndTables": 20,
-    "goldCoverage": 11,
+    "goldCoverage": 12,
     "lengthScaling": 10,
-    "cleanliness": 18
+    "cleanliness": 20
    },
-   "score": 77
+   "score": 80
   },
   {
    "id": "notes-chem-bonding",
@@ -415,18 +412,18 @@
   "id": "TOTAL",
   "documents": 10,
   "scopeWords": 4639,
-  "summaryWords": 2877,
+  "summaryWords": 2918,
   "gold": {
-   "hit": 142,
+   "hit": 145,
    "total": 202,
-   "pct": 70.3
+   "pct": 71.8
   },
   "issues": {
    "mathDamage": 0,
    "boilerplate": 0,
    "cutFragments": 0,
-   "dupes": 16
+   "dupes": 6
   },
-  "score": 81.3
+  "score": 83.2
  }
 }

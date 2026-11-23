@@ -212,23 +212,28 @@
     for (const card of cards) {
       const ops = card.rule.ops.filter((o) => BIT[o.op]);
       if (ops.length < 2) continue;
-      const strings = bitStrings(card.front, seed + variant * 5);
-      if (!strings) continue;
-      const [a, b] = strings;
-      const apply = (op) => a.map((x, i) => BIT[op](x, b[i])).join('');
-      const target = pick(ops, `bit|${variant}`, seed);
-      const answer = apply(target.op);
-      const complement = answer.split('').map((c) => (c === '1' ? '0' : '1')).join('');
-      const wrong = [...ops.filter((o) => o !== target).map((o) => apply(o.op)), complement];
-      const sa = a.join('');
-      const sb = b.join('');
-      const working = ops.map((o) => `${o.word}${o.symbol ? ` (${o.symbol})` : ''} gives ${apply(o.op)}`).join('; ');
-      out.push(question({
-        kind: 'bitwise', key: `${target.op}|${sa}|${sb}`, label: 'Bit operations', card, seed,
-        stem: `What is the bitwise ${target.word} of the bit strings ${sa} and ${sb}?`,
-        answer, wrong,
-        explanation: `Bit by bit, ${sa} and ${sb}: ${working}. ${card.rule.statement}${pageNote(card.rule.page)}`,
-      }));
+      const askCount = variant > 0 ? Math.min(2, ops.length) : 1;
+      const slot0Target = pick(ops, `bit|${variant}`, seed);
+      const otherOps = ops.filter((o) => o !== slot0Target);
+      for (let slot = 0; slot < askCount; slot++) {
+        const strings = bitStrings(slot === 0 ? card.front : `${card.front}|${slot}`, seed + variant * 5 + slot * 7);
+        if (!strings) continue;
+        const [a, b] = strings;
+        const apply = (op) => a.map((x, i) => BIT[op](x, b[i])).join('');
+        const target = slot === 0 ? slot0Target : pick(otherOps.length ? otherOps : ops, `bit|${variant}|${slot}`, seed);
+        const answer = apply(target.op);
+        const complement = answer.split('').map((c) => (c === '1' ? '0' : '1')).join('');
+        const wrong = [...ops.filter((o) => o !== target).map((o) => apply(o.op)), complement];
+        const sa = a.join('');
+        const sb = b.join('');
+        const working = ops.map((o) => `${o.word}${o.symbol ? ` (${o.symbol})` : ''} gives ${apply(o.op)}`).join('; ');
+        out.push(question({
+          kind: 'bitwise', key: `${target.op}|${sa}|${sb}`, label: 'Bit operations', card, seed,
+          stem: `What is the bitwise ${target.word} of the bit strings ${sa} and ${sb}?`,
+          answer, wrong,
+          explanation: `Bit by bit, ${sa} and ${sb}: ${working}. ${card.rule.statement}${pageNote(card.rule.page)}`,
+        }));
+      }
     }
     return out.filter(Boolean);
   }
@@ -251,12 +256,38 @@
     return out.filter(Boolean);
   }
 
+  /** Mines additional domain rule cards from parsed scope text/tables when unmined by rule-cards.js. */
+  function extractRuleCards(scope, opts = {}) {
+    if (!scope || scope.isDeck) return [];
+    const latches = dep('workedLatches', './worked-latches.js');
+    const branches = dep('branchRules', './branch-rules.js');
+    const arrays = dep('arrayRules', './array-rules.js');
+    const expressions = dep('workedExpressions', './worked-expressions.js');
+    const logicForms = dep('logicForms', './logic-forms.js');
+    const setRules = dep('setRules', './set-rules.js');
+    const tables = (scope.allCards || []).filter((c) => c && c.table).map((c) => c.table);
+    const readInput = { text: scope.text || '', lines: opts.lines || null, tables };
+    const baseCards = scope.allCards || [];
+    const hasCountPower = baseCards.some((c) => c && c.rule && c.rule.kind === 'count' && c.rule.what === 'powerset');
+    const extraSets = setRules && setRules.readExtras
+      ? setRules.readExtras(readInput).filter((c) => !(hasCountPower && c.rule && c.rule.kind === 'count'))
+      : [];
+    return [
+      ...(latches ? latches.read(readInput) : []),
+      ...(branches && branches.readConcepts ? branches.readConcepts(readInput) : []),
+      ...(arrays && arrays.readConcepts ? arrays.readConcepts(readInput) : []),
+      ...(expressions && expressions.readRelational ? expressions.readRelational(readInput) : []),
+      ...(logicForms && logicForms.readExtras ? logicForms.readExtras(readInput) : []),
+      ...extraSets,
+    ];
+  }
+
   /** Every kind's questions, interleaved so a set takes one of each before a second of any. */
   function build(cards, opts = {}) {
     const seed = opts.seed || 0;
     const variant = opts.variant || 0;
     const ruled = (kind) => (cards || []).filter((c) => c && c.rule && c.rule.kind === kind);
-    const setCards = (cards || []).filter((c) => c && (c.rule || c.teaches || {}).kind === 'set');
+    const setCards = (cards || []).filter((c) => c && ((c.rule || c.teaches || {}).kind === 'set' || (c.rule || {}).kind === 'set-extra'));
     const sets = dep('workedSets', './worked-sets.js');
     const algebra = dep('workedAlgebra', './worked-algebra.js');
     const expressions = dep('workedExpressions', './worked-expressions.js');
@@ -264,14 +295,16 @@
     const arrays = dep('workedArrays', './worked-arrays.js');
     const branches = dep('workedBranches', './worked-branches.js');
     const gates = dep('workedGates', './worked-gates.js');
+    const latches = dep('workedLatches', './worked-latches.js');
     const groups = [
       arrays ? arrays.build(ruled('array'), { seed, variant, question }) : [],
       branches ? branches.build(ruled('branch'), { seed, variant, question }) : [],
       gates ? gates.build(ruled('gates'), { seed, variant, question }) : [],
+      latches ? latches.build(ruled('latch'), { seed, variant, question }) : [],
       operatorQuestions(ruled('operator'), seed, variant),
-      forms ? forms.build([...ruled('form'), ...ruled('precedence')], { seed, variant, question }) : [],
+      forms ? forms.build([...ruled('form'), ...ruled('precedence'), ...ruled('form-english'), ...ruled('proposition')], { seed, variant, question }) : [],
       bitwiseQuestions(ruled('bitwise'), seed, variant),
-      expressions ? expressions.build(ruled('relational'), { seed, variant, question }) : [],
+      expressions ? expressions.build([...ruled('relational'), ...ruled('db')], { seed, variant, question }) : [],
       sets ? sets.build(setCards, { seed, variant, question }) : [],
       countQuestions(ruled('count'), seed, variant),
       ...(algebra ? algebra.build([...ruled('identity'), ...ruled('derived')], { seed, variant, question }) : []),
@@ -281,7 +314,7 @@
     return out;
   }
 
-  const api = { build, hash };
+  const api = { build, extractRuleCards, hash };
   PDFStudy.workedQuestions = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -23,20 +23,32 @@
 
   function mergeGenerated(card, key, e) {
     if (!hasEdit(e)) return { ...card, key };
-    return { ...card, key, front: e.front, back: e.back, edited: true };
+    const out = { ...card, key, front: e.front, back: e.back, edited: true };
+    if (e.crop) out.crop = e.crop;
+    return out;
   }
 
   function orphanCard(key, e) {
-    return {
+    const out = {
       id: key, key, front: e.front, back: e.back,
       category: USER_CATEGORY, kind: 'concept', context: USER_CATEGORY,
       ...(e.meta || {}),
       edited: true, user: true, orphan: true,
     };
+    if (e.crop) {
+      out.crop = e.crop;
+      if (!(out.pageNumber > 0)) out.pageNumber = e.crop.pageNumber;
+    }
+    return out;
   }
 
   function userCard(c) {
-    return { id: c.id, key: c.id, front: c.front, back: c.back, category: USER_CATEGORY, kind: 'concept', context: USER_CATEGORY, user: true };
+    const out = { id: c.id, key: c.id, front: c.front, back: c.back, category: USER_CATEGORY, kind: 'concept', context: USER_CATEGORY, user: true };
+    if (c.crop) {
+      out.crop = c.crop;
+      out.pageNumber = c.crop.pageNumber;
+    }
+    return out;
   }
 
   function mergeDeck(generated, state, scope) {

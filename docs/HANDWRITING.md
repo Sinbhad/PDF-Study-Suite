@@ -4,7 +4,7 @@ Written 2026-11-12. Read pages only; nothing was downloaded or run. Every fact h
 URL. "Not published" means no primary source gives the number; "ESTIMATE" marks my reasoning, never a measurement.
 "Not verified" means I could not read the primary page (reason given).
 
-**As built (updated 2026-11-18):** this document is the research record. Where the code differs, the code wins:
+**As built (updated 2026-11-23):** this document is the research record. Where the code differs, the code wins:
 
 - The reader a default install uses is PP-OCRv5 alone (`python tools/fetch-handwriting-model.py --ppocr-only`, about
   34 MB in `vendor/hw/`). The TrOCR handwriting model is an optional extra. `src/hw/hw-availability.js` switches
@@ -509,3 +509,19 @@ from 7.8% to 20.5% while its overall character errors fell from 24.4% to 22.9%.
 Known limits: the review panel still cuts its previews from the 1650 px render, so a canvas line is shown
 very small there; the blocks come from line positions only, so two topics written close together can end up
 in one block; PP-OCR drops a list number standing apart at the start of a printed line now and then.
+
+## 13. Deterministic stroke clustering, shadow normalization and mixed-slide isolation (2026-11-23)
+
+All page analysis, pre-processing, and region isolation remain 100% deterministic and algorithmic (`READER_VERSION` bumped to `'ppocr-v5.2026-11-23'` in `src/hw/hw-pipeline.js`):
+
+- **Stroke clustering & classification (`src/hw/stroke-detect.js`):**
+  - `clusterHandwritingPaths(paths, lines, pageSize)` filters PDF vector paths from `ink-geometry.js` to stroke-sized bounds (`1.5 pt .. 0.22 * min(pageW, pageH)`), rejecting axis-aligned rules/frames (`aspect > 18` or `< 1/18`) and regular grids/tick/template patterns outside typed `lines`, and clusters nearby pen strokes spatially into `readBoxes`. Mixed detection triggers at `>= 18` clustered pen strokes so slide margin notes and handwritten equations are captured while vector diagrams and borders are ignored.
+  - `classifyRegion(strokes, gray, box)` scores baseline residual variance, top-line bimodality, per-component stroke-width variation, slant dispersion, and horizontal ligature ratio plus hollow-shape crossings to distinguish typeset print, freehand handwriting, and non-text line-art diagrams.
+- **Tablet timestamps & diagram skipping (`src/hw/print-detect.js`, `src/hw/hw-worker-core.js`):**
+  - Integrates `hwStrokeDetect.classifyRegion` (loaded by `src/hw/hw-worker.js` via `importScripts`) so small printed letterheads and tablet timestamps in outer page margins are cleanly removed while larger hand-printed headings stay intact, and non-text diagrams are marked `picture` without wasting OCR calls.
+- **Mixed landscape-slide detection & region masking (`src/pdf/ink-detect.js`, `src/hw/hw-pipeline.js`, `src/pdf/ocr-lines.js`):**
+  - On landscape slides (`opts.slides` or `aspectRatio > 1.15`), `ink-detect.js` relaxes the word limit to `SLIDE_MIXED_MAX_WORDS` (`100`) when untexted images (`>= 22%` page area with `<= 2` typed words inside) sit beside typed bullets.
+  - When `pageObj.ink.reason === 'mixed'` and `readBoxes` cover `< 55%` of page area, `hw-pipeline.js` masks pixels outside expanded `readBoxes` to background before orientation/segmentation/OCR, keeping typed bullets out of OCR and `ocr-lines.js`.
+- **Shadow normalization & stroke-safe rule stripping (`src/hw/page-prep.js`, `src/hw/rule-strip.js`):**
+  - `page-prep.js` runs two-pass integral-image local illumination normalization (`normaliseIllumination`) whenever coarse background brightness varies unevenly across desk-lamp shadows or phone photos, while leaving dark scan edges intact for border removal.
+  - `rule-strip.js` preserves vertical and slanted stroke bridge pixels (`y - 2 .. y + 2` across horizontal rule spans) so characters crossing ruled lines remain unbroken.

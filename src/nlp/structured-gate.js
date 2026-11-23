@@ -22,8 +22,56 @@
 
   const URL_RE = /https?:\/\/|www\.[a-z]/i;
   const MIN_REVEAL_ANSWER_CHARS = 12;
+  const MAX_STEM_BODY_CHARS = 280;
+  const BULLET_GLYPH_RE = /[•▪◦‣■□●○◆►▸·]|(?:^|\n)\s*[-*–]\s+\S/;
+  const NOTE_SEPARATOR_RE = /\s(?:-|=|->|→)\s/g;
 
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const sn = () => dep('stemNoise', './stem-noise.js');
+  const mt = () => dep('mathText', './math-text.js');
+
+  /** Splits text into sentences without breaking inside $...$ math spans. */
+  function splitSentencesSafe(text) {
+    const parts = String(text || '').split(/(?<=[.!?])\s+(?=[A-Z$"(])/);
+    const out = [];
+    for (const part of parts) {
+      const open = out.length && (out[out.length - 1].replace(/\\\$/g, '').match(/\$/g) || []).length % 2 === 1;
+      if (open) out[out.length - 1] += ` ${part}`;
+      else out.push(part);
+    }
+    return out;
+  }
+
+  /**
+   * Trims a multi-sentence theorem/block stem when PDF grouping appended unrelated trailing prose
+   * pushing it past 280 chars or introducing prose-as-math debris.
+   */
+  function trimBlockQuestion(q) {
+    if (!q || q.type !== 'multiple_choice' || q.skill !== 'theorem') return q;
+    const match = String(q.question || '').match(/^([^\n]+\n)"([\s\S]*)"\s*$/);
+    if (!match) return q;
+    const body = match[2];
+    const noise = sn();
+    const needsTrim = body.length > MAX_STEM_BODY_CHARS || (noise && noise.hasExtractionDebris(body));
+    if (!needsTrim) return q;
+    const sents = splitSentencesSafe(body);
+    if (sents.length < 2) return q;
+    let trimmed = '';
+    for (const sent of sents) {
+      const next = trimmed ? `${trimmed} ${sent}` : sent;
+      if (next.length > MAX_STEM_BODY_CHARS || (noise && noise.hasExtractionDebris(sent))) break;
+      if (mt() && !mt().isBalanced(next)) break;
+      trimmed = next;
+    }
+    if (!trimmed || trimmed.length < 60 || trimmed === body) return q;
+    const escape = (s) => s.replace(body, trimmed);
+    return {
+      ...q,
+      question: `${match[1]}"${trimmed}"`,
+      source: q.source === body ? trimmed : escape(String(q.source || '')),
+      explanation: escape(String(q.explanation || '')),
+    };
+  }
 
   /** slide-quiz and block-quiz build every True/False by keeping or swapping a sibling's part. */
   function tagSwap(q) {
@@ -52,9 +100,17 @@
    */
   function isFiller(q, counts) {
     const C = content();
+    const noise = sn();
     const first = String(q.question || '').split('\n')[0];
     const body = String(q.question || '').slice(first.length);
+    const stemQuoted = String(q.question || '').match(/\n"([\s\S]*)"\s*$/);
+    const stemBody = stemQuoted ? stemQuoted[1] : (body || first).trim();
     const answer = Array.isArray(q.answer) ? q.answer.join(' ') : String(q.answer || '');
+    const isLectureQ = q.badge === 'Lecture Question';
+    if (stemBody.length > 300 || (!isLectureQ && BULLET_GLYPH_RE.test(stemBody))) return true;
+    const stripped = stemBody.replace(/\$[^$\n]+\$/g, ' ').replace(/`[^`]*`/g, ' ');
+    if (!isLectureQ && (stripped.match(NOTE_SEPARATOR_RE) || []).length >= 2) return true;
+    if (noise && (noise.hasExtractionDebris(stemBody) || noise.isExampleTalk(stemBody))) return true;
     if (C.isFillerText(body || first) || (q.type !== 'true_false' && C.isFillerText(answer))) return true;
     if (C.isGarbled(`${body} ${answer}`, counts)) return true;
     if (q.badge !== 'Define the Term') return false;
@@ -90,7 +146,8 @@
   }
 
   function gate(built, ctx) {
-    const kept = (built || []).filter((q) => isSound(q, ctx.isTerm) && !isFiller(q, ctx.counts));
+    const cleaned = (built || []).map(trimBlockQuestion);
+    const kept = cleaned.filter((q) => isSound(q, ctx.isTerm) && !isFiller(q, ctx.counts));
     return withLectureChoices(kept, ctx.seedOffset).map(tagSwap);
   }
 

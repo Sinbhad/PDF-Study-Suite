@@ -38,7 +38,7 @@
   const P_NUMERIC = 0.3; // mostly numbers: an incidental value
 
   const CUE_RE = /\b(?:is\s+defined\s+(?:as|to\s+be)|is\s+called|are\s+called|is\s+known\s+as|means\s+that|refers\s+to|is\s+said\s+to\s+be|in\s+general|therefore|note\s+that|consists?\s+of|if\s+and\s+only\s+if|is\s+equivalent\s+to|must|always|never|whenever|depends\s+on|the\s+(?:main|key|most\s+important|basic)\b)/i;
-  const META_RE = /\b(?:in\s+this\s+(?:section|chapter|book|course|text)|our\s+(?:discussion|study|goal)|we\s+will\s+now|we\s+(?:begin|now\s+turn|turn\s+(?:now\s+)?to)|we\s+(?:will|shall)\s+(?:(?:now|first|then|next|also|briefly|soon)\s+)?(?:see|study|discuss|introduce|explain|show|learn|develop|begin|consider|describe|use|review|cover|look|examine|illustrate)|you\s+will\s+(?:learn|see)|as\s+we\s+(?:saw|said|have\s+seen)|later\s+in\s+(?:this|the)\s+(?:section|chapter|book)|you\s+(?:must|should|need\s+to)\s+(?:understand|know|learn|be\s+able)|it\s+is\s+(?:vital|important|essential|crucial)\s+(?:for\s+you\s+)?to\s+(?:understand|know|learn)|(?:read|see)\s+this\s+(?:paragraph|section|page|box)(?:\s+carefully)?)\b/i;
+  const META_RE = /\b(?:in\s+this\s+(?:section|chapter|book|course|text)|our\s+(?:discussion|study|goal)|we\s+will\s+now|we\s+(?:begin|now\s+turn|turn\s+(?:now\s+)?to)|we\s+(?:will|shall)\s+(?:(?:now|first|then|next|also|briefly|soon)\s+)?(?:see|study|discuss|introduce|explain|show|learn|develop|begin|consider|describe|use|review|cover|look|examine|illustrate)|you\s+will\s+(?:learn|see)|as\s+we\s+(?:saw|said|have\s+seen)|later\s+in\s+(?:this|the)\s+(?:section|chapter|book)|you\s+(?:must|should|need\s+to)\s+(?:understand|know|learn|be\s+able)|it\s+is\s+(?:vital|important|essential|crucial)\s+(?:for\s+you\s+)?to\s+(?:understand|know|learn)|(?:read|see)\s+this\s+(?:paragraph|section|page|box)(?:\s+carefully)?|(?:work\s+through|complete|answer|solve)\s+(?:the\s+)?(?:review\s+questions?|exercises?|problems?|case\s+questions?|project\s+questions?)|at\s+the\s+end\s+of\s+the\s+chapter)\b/i;
   // A dated aside: "In 1982, ... published a paper", "Codd defined ... in his 1970 paper".
   const DATED_RE = /\b(?:1[6-9]|20)\d\d\b/;
   const P_DATED = 0.6;
@@ -84,7 +84,7 @@
     '\\$[^$]*\\\\text\\{\\s*(?!(?:and|or|if|iff|for|is|of|in|then|not|otherwise|where|with|when|all|some|such\\s+that)\\s*\\})[A-Za-z]{3,}\\s*\\}[^$]*\\$',
   ].join('|'));
   // Counts back to a list given earlier: "one of the four tests", "the next five identities", "the same is true".
-  const COUNTED_BACK_RE = /\b(?:(?:one|each|all|both|any|none)\s+of\s+the|the\s+(?:next|previous|last|above|following))\s+(?:two|three|four|five|six|seven|eight|nine|ten)\b|\bthe\s+same\s+is\s+true\b/i;
+  const COUNTED_BACK_RE = /\b(?:(?:one|each|all|both|any|none)\s+of\s+the|the\s+(?:next|previous|last|above|following|first))\s+(?:two|three|four|five|six|seven|eight|nine|ten)\b|\bthe\s+(?:first|last)\s+(?:two|three|four|five|six)\s+(?:rows?|columns?|lines?|entries)\s+in\s+the\s+table\b|^(?:below|above)\s+each\s+(?:symbol|figure|diagram|table)\b|\bthe\s+same\s+is\s+true\b/i;
   // Points at numbered items the reader cannot see: "Sentences 1 and 2 are ...", "lines 3-5".
   const NUMBERED_REFERENCE_RE = /\b[A-Za-z]+s\s+\d+\s*(?:and|or|through|to|[-–,])\s*\d+\b/;
   // A run-in capitalised heading glued to its paragraph: "CONVERSE, CONTRAPOSITIVE, AND INVERSE We can ...".

@@ -218,6 +218,23 @@ async function runMainFlows(exe) {
     })`);
     if (!hasFocusRule) throw new Error('Missing :focus-visible style rule in stylesheets');
 
+    // Self-hosted three-family font check (STIX Two, Inter, JetBrains Mono)
+    const fontCheck = await app.evalJs(`(async () => {
+      await document.fonts.ready;
+      const loaded = [];
+      for (const f of document.fonts) {
+        if (f.status === 'loaded') loaded.push(f.family.replace(/^["']|["']$/g, ''));
+      }
+      const hasBodySans = loaded.includes('PDF Study Sans');
+      const hasHeadingSerif = loaded.includes('PDF Study Math Text');
+      const bodyFamily = getComputedStyle(document.body).fontFamily;
+      const h1Family = getComputedStyle(document.querySelector('.dropzone h1')).fontFamily;
+      return { loaded: [...new Set(loaded)], hasBodySans, hasHeadingSerif, bodyFamily, h1Family };
+    })()`);
+    if (!fontCheck.hasBodySans || !fontCheck.hasHeadingSerif) {
+      throw new Error(`Expected self-hosted PDF Study Sans & Math Text fonts to load, got: ${JSON.stringify(fontCheck)}`);
+    }
+
     // 2. Slide deck E2E
     const slidesBuf = fs.readFileSync(path.join(ROOT, 'samples/sample_class_slides.pdf'));
     await openPdfBytes(app.evalJs, 'sample_class_slides.pdf', slidesBuf);
@@ -338,6 +355,54 @@ async function runMainFlows(exe) {
     })()`);
     if (!canvasOk) throw new Error('Split view did not render #pdfCanvas with non-zero dimensions');
     await checkLayoutAndTargets(app.evalJs, 'slides-split 1280x800');
+
+    // Picture-crop flashcard flow when registered in index.html
+    const hasCropCard = await app.evalJs('!!(window.PDFStudy && PDFStudy.cropCard && document.getElementById("readerCropCardBtn"))');
+    if (hasCropCard) {
+      await app.evalJs('document.getElementById("readerCropCardBtn").click()');
+      await sleep(300);
+      const cropOpen = await app.evalJs('PDFStudy.cropCard.isOpen() && !!document.getElementById("cropStage")');
+      if (!cropOpen) throw new Error('Clicking #readerCropCardBtn did not open #cropCardDialog');
+      await checkLayoutAndTargets(app.evalJs, 'crop-dialog 1280x800');
+      await setViewport(app.send, 375, 812, true);
+      await checkLayoutAndTargets(app.evalJs, 'crop-dialog 375x812');
+      await setViewport(app.send, 1280, 800, false);
+      await app.evalJs(`(() => {
+        const stage = document.getElementById("cropStage");
+        stage.focus();
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        document.getElementById("cropFrontInput").value = "Diagram from slide";
+        document.getElementById("cropForm").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      })()`);
+      await sleep(150);
+      await app.evalJs('PDFStudy.tabs.select("flashcards", false)');
+      await sleep(150);
+      await app.evalJs(`(() => {
+        const items = Array.from(document.querySelectorAll(".fc-item"));
+        const mine = items.find((el) => /Diagram from slide/.test(el.textContent));
+        if (mine) mine.click();
+      })()`);
+      await sleep(350);
+      const cropSaved = await app.evalJs(`(() => {
+        const canvas = document.querySelector(".fc-crop-canvas");
+        return !!(canvas && canvas.getAttribute("data-crop-hydrated") === "true" && canvas.width > 0 && canvas.height > 0);
+      })()`);
+      if (!cropSaved) throw new Error('Saved picture-crop card did not hydrate .fc-crop-canvas in Flashcards');
+      await checkLayoutAndTargets(app.evalJs, 'flashcards-crop 1280x800');
+      await setViewport(app.send, 375, 812, true);
+      await checkLayoutAndTargets(app.evalJs, 'flashcards-crop 375x812');
+      await setViewport(app.send, 1280, 800, false);
+      await app.evalJs(`(() => {
+        document.getElementById("fcEditBtn").click();
+        document.getElementById("fcFrontInput").value = "Diagram from slide (edited)";
+        document.getElementById("fcForm").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      })()`);
+      await sleep(250);
+      const editOk = await app.evalJs('!!document.querySelector(".fc-crop-canvas") && /Diagram from slide \\(edited\\)/.test(document.querySelector(".fc-front").textContent)');
+      if (!editOk) throw new Error('Editing crop card with empty back failed');
+    }
 
     // 3. Textbook E2E (outline rail + custom range)
     const bookBuf = fs.readFileSync(path.join(ROOT, 'samples/sample_textbook_chapters.pdf'));

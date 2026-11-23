@@ -24,6 +24,9 @@
 
   const CASE_OR_GROUP_RE = /^(?:group\s*\d+|mild|moderate|severe|acute|chronic|dogs?|cats?|sheep|goats?|cattle|horses?|pigs?|swine|humans?|ruminants?|monogastrics?|pros|cons|live|killed(?:\s+\w+)*|all\s+\w+)$/i;
   const NON_DEF_TERM_RE = /^(?:at|during|before|after|on|in|for|by|with)\s+/i;
+  // Organ/system sub-headings ("Renal disease - protein losing nephropathy") name one subtype, not the broad concept.
+  const ORGAN_CATEGORY_RE = /^(?:renal|hepatic|cardiac|pulmonary|neurologic(?:al)?|gastrointestinal|musculoskeletal|respiratory|urinary|vascular|metabolic|infectious|immune(?:-mediated)?)\s+(?:disease|disorder|syndrome|failure|dysfunction|lesions?|signs|symptoms|pathology|involvement)$/i;
+  const MODIFIER_FRAG_RE = /^(?:very|extremely|quite|fairly|relatively)\s+[a-z]+(?:\s+(?:and|or)\s+[a-z]+)+$/i;
   const NON_DEF_BODY_RE = /^(?:do\s+not|never|always|avoid|keep|use|give|consider|these|those|this|they|it)\b|\b(?:contraindicated|advisable|administer(?:ed)?|injections?|series\s+of|intranasally|weeks?\s+apart|twice\s+daily|q\d+hrs?|hypersensitivity|\d+\s*(?:cc|ml|mg)\b)\b/i;
   const DEF_COPULA_RE = /\b(?:is|are|means|refers?\s+to|involves?|characterized\s+by|when)\b/i;
   const DEF_GENUS_RE = /^(?:(?:a|an|the)\s+)?(?:[a-z]+\s+){0,2}(?:inflammation|infection|disease|disorder|syndrome|lesion|condition|process|state|structure|layer|opening|shell|filling|extrusion|protrusion|collection|vasculitis|nephropathy|hemorrhage|abscess|tumou?r|cancer|defect|anomaly|reaction|method|technique|test|assay|organism|parasite|bacterium|virus|lymph\s+nodes?|side|variation)\b/i;
@@ -34,7 +37,9 @@
    */
   function labelledDefinition(text) {
     const raw = String(text || '');
-    const boldHead = /^\*\*/.test(raw.trim());
+    const trimmed = raw.trim();
+    const allBold = /^\*\*[^*]+\*\*$/.test(trimmed);
+    const boldHead = !allBold && /^\*\*[^*]+\*\*[^:=–—-]{0,12}\s*(?:[:=]|—|–|-)/.test(trimmed);
     const cleaned = plain(raw).replace(/\$([^$]*)\$/g, '$1');
     const m = cleaned.match(/^([A-Z][^:=–—-]{1,40}?)(?:\s*(=|:|\s+—\s+|\s+–\s+|\s+-\s+|-\s+))\s*(\S.{11,})$/);
     if (!m) return null;
@@ -42,7 +47,9 @@
     const sep = m[2].trim();
     const def = m[3].trim();
     if (!usableTerm(term) || /[?()]/.test(term) || CASE_OR_GROUP_RE.test(term) || NON_DEF_TERM_RE.test(term)) return null;
-    if ((def.match(/[A-Za-z]{3,}/g) || []).length < 3 || /^\d/.test(def) || NON_DEF_BODY_RE.test(def)) return null;
+    if ((def.match(/[A-Za-z]{3,}/g) || []).length < 3 || /^\d/.test(def) || NON_DEF_BODY_RE.test(def) || MODIFIER_FRAG_RE.test(def)) return null;
+    if (ORGAN_CATEGORY_RE.test(term) && !DEF_COPULA_RE.test(def) && !/^(?:an?|the)\s+\S+\s+(?:that|which|characterized|involving|caused)\b/i.test(def)) return null;
+    if (norm(def).includes(norm(term))) return null;
     if (!boldHead && sep !== '=' && !DEF_COPULA_RE.test(def) && !DEF_GENUS_RE.test(def)) return null;
     const qs = dep('quizSubjects', './quiz-subjects.js');
     if (qs && qs.isGenericHeading(term, {})) return null;

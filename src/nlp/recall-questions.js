@@ -37,9 +37,12 @@
   const words = (s) => String(s || '').split(/\s+/).filter(Boolean);
   const quoted = (t) => st().quoted(t);
 
+  const spaceArrows = (t) => String(t || '').replace(/([A-Za-z0-9])([→←↔])|([→←↔])([A-Za-z0-9])/g, '$1$3 $2$4');
+
   function question(prompt, answer, from) {
+    const cleanAnswer = typeof answer === 'string' ? spaceArrows(answer) : answer;
     return {
-      type: 'reveal', badge: 'Recall', skill: 'recall', selfGraded: true, question: prompt, answer, options: [],
+      type: 'reveal', badge: 'Recall', skill: 'recall', selfGraded: true, question: prompt, answer: cleanAnswer, options: [],
       // The explanation shows where the answer comes from: the card or fact as the material states it.
       explanation: String(from.source || ''), subject: from.subject || '', source: from.source, factKey: from.factKey,
       page: from.page || null, pageNumber: from.page || null, ...(from.group ? { recallGroup: from.group } : {}),
@@ -50,15 +53,17 @@
   function answerOk(text, scope) {
     const t = String(text || '').trim();
     if (!t || t.length > MAX_ANSWER_CHARS || !mt().isBalanced(t)) return false;
-    return !content().isGarbled(t, scope.counts) && !dep('stemNoise', './stem-noise.js').hasExtractionDebris(t);
+    return !content().isGarbled(spaceArrows(t), scope.counts) && !dep('stemNoise', './stem-noise.js').hasExtractionDebris(t);
   }
 
   const YES_NO_Q_RE = /^(?:can|is|are|do|does|did|was|were|will|would|should|could|has|have)\b/i;
   const YES_NO_A_RE = /^(?:yes|no|not|never|always|only|none|usually|rarely)\b/i;
+  const BARE_PREFIX_RE = /^(?:non|anti|pre|pro|sub|not|no|all|any|none)$/i;
 
   /** The prompt for one quiz fact, or '' when the fact has no single answer to recall. */
   function factPrompt(fact, card) {
     const subject = st().fullTerm(fact.subject || fact.term, card);
+    if (BARE_PREFIX_RE.test(String(subject || '').trim())) return '';
     // "Can you hear air everywhere?" is answered by a yes or a no; a statement after it is the slide's next point.
     if (fact.kind === 'qa') return YES_NO_Q_RE.test(fact.term) && !YES_NO_A_RE.test(String(fact.statement || '').trim()) ? '' : fact.term;
     if (fact.kind === 'definition') return st().definitionPrompt(subject, fact.statement);
@@ -90,6 +95,7 @@
     if (card.kind === 'theorem' && front && words(front).length <= MAX_LABEL_WORDS) return `State ${quoted(front)}.`;
     if ((card.sourceKind === 'definition' || card.category === 'Definition') && statements().isDefinitionText(back)) {
       const term = st().fullTerm(card.subject ? subjects().tidySubject(card.subject) : front, card);
+      if (BARE_PREFIX_RE.test(String(term || '').trim())) return '';
       const named = Boolean(term) && words(term).length <= MAX_LABEL_WORDS && Boolean(subjects().specificOf(term, scope.ctx || {}));
       return named ? st().definitionPrompt(term, back) : '';
     }
@@ -148,11 +154,14 @@
       usedSources.add(norm(fact.source));
       out.push(question(prompt, answer, { subject: fact.subject, source: fact.source, factKey: fact.identity, page: fact.page || placeOf(fact.source, fact.statement) }));
     }
+    const extra = [];
     for (const card of scope.allCards || []) {
       const q = fromCard(card);
-      if (q) out.push(q);
+      if (q) extra.push(q);
     }
-    return out;
+    // On decks, ask conceptual slide cards before single-cell table recalls and keep slide page order.
+    if (scope.isDeck) extra.sort((a, b) => (a.recallGroup ? 1 : 0) - (b.recallGroup ? 1 : 0) || (a.page || 0) - (b.page || 0));
+    return [...out, ...extra];
   }
 
   const api = { candidates, MAX_ANSWER_CHARS };

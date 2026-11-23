@@ -44,9 +44,9 @@
   // ("has … become intrinsic to the design process": a trend remark, not a fact either.)
   const JUDGEMENT_TAIL_RE =
     /^(?:become\s+|been\s+|grown\s+)?(?:an?\s+)?(?:very\s+|particularly\s+|extremely\s+|quite\s+|really\s+|increasingly\s+)?(?:good|bad|great|nice|useful|important|unimportant|irrelevant|arbitrary|trivial|helpful|essential|critical|crucial|esoteric|interesting|obvious|clear|easy|hard|difficult|necessary|possible|impossible|advantages|benefits|drawbacks|pros|intrinsic|integral|indispensable|vital|central|popular|widespread|ubiquitous|prevalent|standard)\b/i;
-  // Sections that are not exposition: worked examples, program output, objectives, boxed tips and asides.
+  // Sections that are not exposition: worked examples, program output, objectives, boxed tips, navigation chrome and asides.
   const SKIPPED_SECTION_RE =
-    /^(?:examples?|program\s+run|summary|review|exercises|problems|self\s+check|common\s+error|programming\s+tip|special\s+topic|how\s+to|worked\s+example|computing\s*&\s*society|historical\s+notes?|by\s+the\s+way|key\s+terms)\b/i;
+    /^(?:examples?|program\s+run|summary|review|exercises|problems|self\s+check|common\s+error|programming\s+tip|special\s+topic|how\s+to|worked\s+example|computing\s*&\s*society|historical\s+notes?|by\s+the\s+way|key\s+terms|links?|assessment|references?|contents?)\b/i;
   // A chapter's objectives head the whole text when it has no other headings, so they are judged per sentence:
   // "To understand ...", "To learn how to ..." is a goal, not a fact.
   // ("To compare objects, you need to use equals" has a main clause after its comma and is a rule, not a goal.)
@@ -60,8 +60,8 @@
   const MAX_FRONT_WORDS = 12;
   const PARTICIPLE_RE = /^(?:[a-z]+ed|found|done|made|given|taken|known|shown|seen|held|kept|met|set|run|built|written|chosen)$/i;
   const QUANTIFIED_SUBJECT_RE = /^(?:some|many|most|several|few|certain|various)\s/i;
-  // "The <noun> <verb>": one common noun with the definite article and nothing to say which one is meant.
-  const BARE_SUBJECT_RE = /^the\s+[a-z]+\s+\S+$/i;
+  // "The <noun> <verb>": one common noun (or generic positional adjective + noun) with the definite article and nothing to say which one is meant.
+  const BARE_SUBJECT_RE = /^the\s+(?:(?:low|high|first|second|third|next|last|previous|other|same|main|new|old|upper|lower|right|left)\s+)?[a-z]+\s+\S+$/i;
   const GLUED_LABEL_RE = /^[A-Z][a-z]+\s+(?:You|We|The|A|An|It|This|If)\s/;
   const MIN_TAKEN_CHARS = 20;
   // A real section heading: numbered ("7.1.4 Partially Filled Arrays", "2-1 Binary Logic") or a boxed title,
@@ -87,16 +87,40 @@
       .filter((w) => w.length >= 3 && !stop.has(w) && !GENERIC_HEADING_WORDS.has(w)).map(stem);
   }
 
-  /** Sections of the text: [{ heading, body }] split at heading lines. */
+  /** Repair small-caps font extraction debris ("latCheS" -> "Latches", "CirCuit DefinitionS" -> "Circuit Definitions"). */
+  function tidyHeading(raw) {
+    return plain(raw)
+      .replace(/^\d+(?:[.-]\d+)*\.?\s+/, '')
+      .replace(/\b([A-Za-z]+(?:-[A-Za-z]+)*)\b/g, (w) => {
+        const sc = /[a-z][A-Z]$/.test(w) || /^[a-z]+-[a-z]*[A-Z]/.test(w) || /^[a-z]{2,}[A-Z][a-z]*[A-Z]/.test(w) ||
+          (/^[A-Z][a-z]{1,4}[A-Z][a-z]{2,}$/.test(w) && !/^(?:Mc|De|La)[A-Z]/.test(w) && !/(?:List|Map|Set|Sort|Search|Builder)$/.test(w));
+        if (!sc) return w;
+        return w.split('-').map((p) => (p ? p[0].toUpperCase() + p.slice(1).toLowerCase() : '')).join('-');
+      });
+  }
+
+  /** Sections of the text: [{ heading, body }] split at heading lines, dropping consecutive empty TOC runs. */
   function sections(text) {
     const tok = dep('tokenizer', './tokenizer.js');
     const out = [{ heading: '', lines: [] }];
     for (const line of String(text || '').split('\n')) {
-      const heading = plain(line).replace(/^\d+(?:[.-]\d+)*\.?\s+/, '');
+      const heading = tidyHeading(line);
       if (!tok.isHeadingLine(line)) out[out.length - 1].lines.push(line);
       // A running header or formula line is skipped; the section it interrupts keeps its own heading.
       else if (!RUNNING_HEADER_RE.test(heading) && /[a-z]{3}/.test(heading) && !/\s(?:is|are|must|can|will|has|have)\s/.test(heading)) {
         out.push({ heading, lines: [] });
+      }
+    }
+    // Two or more adjacent headings with no lines between them form a chapter contents list ("2.1 Sets", "2.2 ..."), not real section openers.
+    let i = 0;
+    while (i < out.length) {
+      if (out[i].lines.length || !out[i].heading) { i++; continue; }
+      let end = i;
+      while (end < out.length && !out[end].lines.length) end++;
+      if (end - i >= 2) {
+        out.splice(i, end - i);
+      } else {
+        out.splice(i, 1);
       }
     }
     return out.filter((s) => s.lines.length).map((s) => ({ heading: s.heading, body: s.lines.join('\n') }));
@@ -184,6 +208,12 @@
   const OPEN_PROPERTY_RE = /^(?:[a-z]+(?:ed|en)|[a-z]+)\s+(?:when|whenever|if|unless|only\s+if|as\s+long\s+as)\b/i;
   // The split fell inside a clause that is still open: "In a flip-flop, before an output can | change, ...".
   const OPEN_SUBORDINATE_RE = /\b(?:before|after|when|whenever|if|unless|until|while|because|since|once|although)\b[^,]*$/i;
+  // Unresolved anaphoric conditional ("If one of the strings ends, ...", "When both of the inputs..."): refers to items introduced on the page.
+  const ANAPHOR_COND_RE = /^(?:if|when)\s+(?:one|each|either|neither|both)\s+of\s+the\s+[a-z]+\b/i;
+  // Open/unconstrained completion phrases ("Lowercase letters are usually used to", "are applied to", "are interconnected by") or unresolved gerunds ("Copying the reference").
+  const WEAK_CLOZE_FRONT_RE = /^(?:(?:lowercase|uppercase)\s+)?(?:letters|symbols|characters|digits|numbers)\s+are\s+(?:usually|often|typically|generally|commonly|sometimes)\s+used\s+to$|\b(?:is|are)\s+(?:applied\s+to|interconnected\s+by)$|\bthe\s+outputs?\s+of\s+[a-z]+\s+are\b/i;
+  const GERUND_BARE_THE_RE = /^(?:Copying|Modifying|Reading|Writing|Calling|Checking)\s+the\s+[a-z]+$/i;
+  const LATCH_QUALIFIER_RE = /(?:SR|S'R'|JK|D|T|\$SR\$|\$S'R'\$|\$JK\$|\$D\$|\$T\$)\s+(?:latch|flip-flop)|\b(?:edge-triggered|pulse-triggered)\b/i;
 
   /**
    * The finished card of a split, or null when it is no card worth studying: the back stops at the sentence's end,
@@ -192,7 +222,8 @@
   function shaped(head, tail, start) {
     const subject = head.slice(start);
     if (start === 0 && OPEN_SUBORDINATE_RE.test(subject.replace(/^[^,]*,\s*/, ''))) return null;
-    if (HEDGE_START_RE.test(head) || VAGUE_SUBJECT_RE.test(subject) || OPEN_MODAL_FRONT_RE.test(subject.trim())) return null;
+    if (ANAPHOR_COND_RE.test(head)) return null;
+    if (HEDGE_START_RE.test(head) || VAGUE_SUBJECT_RE.test(subject) || OPEN_MODAL_FRONT_RE.test(subject.trim()) || GERUND_BARE_THE_RE.test(subject.trim())) return null;
     // "A bit can …", "The Rectangle class has …": a modal or "has" leaves the predicate open (it can do many things,
     // it has many parts), so the front asks no one question. "must" and "need to" state a rule and stay.
     if (OPEN_VERB_END_RE.test(head) || /\s(?:do|does)\s+not$/i.test(head)) return null;
@@ -204,9 +235,10 @@
       front = `${head} ${(lead[1] || '')}${lead[2]}`.replace(/\s+/g, ' ');
       back = lead[3];
     }
+    if (WEAK_CLOZE_FRONT_RE.test(front.trim())) return null;
     if (/\([a-d]\)\s*$/i.test(back)) return null; // figure sublabel truncation ("... reset is(a)")
     if (TRIVIAL_BACK_RE.test(back) || (words(back).length <= 2 && /^(?:for|in|on|at|to|by|of|with)\s+/i.test(back))) return null;
-    if (UNQUALIFIED_LATCH_RE.test(`${front} ${back}`) && !/\$[^$]*\$|\b(?:SR|JK|D|T|edge-triggered|pulse-triggered)\b/i.test(front)) return null;
+    if (UNQUALIFIED_LATCH_RE.test(`${front} ${back}`) && !LATCH_QUALIFIER_RE.test(front)) return null;
     if (CHATTY_OR_CONCRETE_RE.test(`${front} ${back}`)) return null;
     if (words(back).length === 1 && !ADJECTIVE_RE.test(back)) return null;
     if (EXAMPLE_NAME_RE.test(`${front} ${back}`)) return null;
@@ -217,9 +249,13 @@
     if (/\s(?:is|are)$/i.test(head) && OPEN_PROPERTY_RE.test(back)) return null;
     const stop = dep('tokenizer', './tokenizer.js').STOPWORDS;
     const content = (s) => words(s).map((w) => w.replace(/[^A-Za-z-]/g, '').toLowerCase()).filter((w) => w.length >= 3 && !stop.has(w)).map(stem);
-    const own = new Set(content(front));
+    const own = content(front);
+    const ownSet = new Set(own);
     const said = content(back);
-    if (said.length >= 2 && said.filter((w) => own.has(w)).length / said.length >= TAUTOLOGY_SHARE) return null;
+    const coreSaid = said.filter((w) => w !== 'valu' && w !== 'value');
+    const overlaps = (w) => ownSet.has(w) || (w.length >= 5 && own.some((o) => o.length >= 5 && o.slice(0, 5) === w.slice(0, 5)));
+    if (said.length >= 2 && said.filter(overlaps).length / said.length >= TAUTOLOGY_SHARE) return null;
+    if (coreSaid.length >= 1 && coreSaid.every(overlaps) && words(back).length <= 5) return null;
     return { front: `${front} …`, back };
   }
 

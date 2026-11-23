@@ -99,7 +99,111 @@
     return out;
   }
 
-  const api = { candidates, itemsOf };
+  const TOPIC_SHORTHAND_RE = /\+\/-|\bw\/|>>|<<|\b[12]°|\baka\b|[…]|:\s*$/i;
+  const TOPIC_BAD_OPEN_RE = /^(?:pros|cons|it|they|this|these|those|he|she|also|see|note|remember|e\.g\.|i\.e\.)\b/i;
+  const TOPIC_ASPECT_RE = /^(?:anesthesia|analgesia|technique|clinical\s+signs?|treatment|pathogenesis|pathology|prevention|diagnosis|complications?|biosecurity|prognosis|etiology|in\s+vivo|outside\s+of|renal\s+disease|tick\s+vectors?|outer\s+surface)/i;
+  const isSubsetStems = (a, b) => {
+    const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+    if (!small.size) return false;
+    for (const w of small) if (!large.has(w)) return false;
+    return true;
+  };
+
+  const HEAD_TELL_SAME = 3;
+
+  /** Last content word stem of an option label, used to catch 3-same vs 1-other head-noun tells. */
+  const headStemOf = (label) => {
+    const stems = qf().contentStems(String(label || '').replace(/\([^)]*\)/g, ''));
+    return stems.length ? stems[stems.length - 1] : '';
+  };
+
+  function hasHeadTell(answer, wrongs) {
+    if (wrongs.length < HEAD_TELL_SAME) return false;
+    const ansHead = headStemOf(answer);
+    const wHeads = wrongs.map(headStemOf);
+    return Boolean(wHeads[0]) && wHeads.every((h) => h === wHeads[0]) && ansHead !== wHeads[0];
+  }
+
+  /** Clean single-line clinical/topic MCQs from deck list & concrete label cards lacking prose peers. */
+  function topicQuestions(scope, opts = {}) {
+    if (!scope || !scope.isDeck) return [];
+    const sn = dep('stemNoise', './stem-noise.js');
+    const seed = opts.seed || 0;
+    const byEntity = new Map();
+    for (const c of scope.allCards || []) {
+      if (!c || c.table || (c.sourceKind !== 'list' && c.sourceKind !== 'label')) continue;
+      let rawEntity = '';
+      if (c.sourceKind === 'list') {
+        const m = String(c.front || '').match(/^What are the key points of "([^"]+)"\??$/i);
+        if (!m) continue;
+        rawEntity = m[1].trim();
+      } else {
+        const parts = split(c.front);
+        if (!parts) continue;
+        if (subjects() && subjects().isGenericHeading(parts.head, scope)) {
+          if (subjects().isGenericHeading(parts.label, scope) || /^(?:pros|cons|notes|summary|other|review)$/i.test(parts.label)) continue;
+          rawEntity = parts.label;
+        } else if (TOPIC_ASPECT_RE.test(parts.label)) {
+          rawEntity = parts.head;
+        } else {
+          continue;
+        }
+      }
+      const display = rawEntity.replace(/\s*\(aka\s+[^)]+\)/i, '').replace(/\s+/g, ' ').trim();
+      if (display.length < 6 || display.length > 36 || words(display).length > 5 || !/^[A-Z]/.test(display)) continue;
+      if (PREPOSITION_RE.test(display) || /[:;.!?]$|^\(/.test(display) || /^(?:a|an|the|caused|used|when|if|also)\b/i.test(display)) continue;
+      if (subjects() && subjects().isGenericHeading(display, scope)) continue;
+      if (sn && sn.isExampleTalk(display)) continue;
+      const ansStems = qf().contentStems(display);
+      if (!ansStems.length) continue;
+      if (scope.counts && display.split(/\s+/).some((tok) => /^[A-Za-z]{4,}$/.test(tok) && !scope.counts.has(tok.toLowerCase()))) continue;
+      const lines = String(c.back || '').split('\n').map((l) => l.replace(/^[•\-–]\s*/, '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*+/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+      for (const line of lines) {
+        if (line.length < 24 || line.length > 120 || words(line).length < 5) continue;
+        if (TOPIC_SHORTHAND_RE.test(line) || TOPIC_BAD_OPEN_RE.test(line)) continue;
+        if (sn && (sn.hasExtractionDebris(line) || sn.hasUnresolvedReference(line))) continue;
+        const lineSet = new Set(qf().contentStems(line));
+        if (lineSet.size < 4 || ansStems.some((w) => lineSet.has(w))) continue;
+        const k = norm(display);
+        const entry = byEntity.get(k) || { display, stems: new Set(ansStems), items: [] };
+        entry.items.push({ line, lineSet, source: `${c.front}: ${line}`, page: c.pageNumber || c.page || null });
+        byEntity.set(k, entry);
+      }
+    }
+    const entities = [...byEntity.values()];
+    if (entities.length < 4) return [];
+    const out = [];
+    for (const ent of entities) {
+      const pool = entities.filter((o) => {
+        if (o === ent) return false;
+        if (isSubsetStems(o.stems, ent.stems)) return false;
+        const gap = Math.abs(o.display.length - ent.display.length);
+        return gap <= 8;
+      });
+      if (pool.length < 3) continue;
+      for (const item of ent.items) {
+        const cleanPool = pool.filter((o) => ![...o.stems].some((w) => item.lineSet.has(w)) && !(scope.claims && scope.claims.says(o.display, item.line)));
+        if (cleanPool.length < 3) continue;
+        const picked = shuffle(cleanPool, `${ent.display}|${item.line}`, seed).slice(0, 3).map((o) => o.display);
+        const lens = [ent.display, ...picked].map((s) => s.length);
+        if (Math.max(...lens) - Math.min(...lens) > 9) continue;
+        if (hasHeadTell(ent.display, picked)) continue;
+        const optsList = [ent.display, ...picked];
+        const stem = `Which concept or procedure matches this finding?\n"${item.line}"`;
+        out.push({
+          type: 'multiple_choice', badge: 'Multiple Choice • Fact', question: stem,
+          options: shuffle(optsList, stem, seed), answer: ent.display,
+          explanation: `${ent.display}: ${item.line}.`,
+          factKey: `lt|${norm(ent.display)}|${norm(item.line)}`,
+          source: item.source, subject: ent.display, page: item.page, pageNumber: item.page,
+        });
+        break;
+      }
+    }
+    return out;
+  }
+
+  const api = { candidates, itemsOf, topicQuestions };
   PDFStudy.listQuestions = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

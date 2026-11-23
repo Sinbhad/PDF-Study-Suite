@@ -107,7 +107,55 @@
     }));
   }
 
-  const api = { read, cards, chainAt, choiceIn };
+  function findConceptPage(lines, re, fallback) {
+    if (Array.isArray(lines)) {
+      const hit = lines.find((l) => l && l.pageNumber && re.test(String(l.text || '')));
+      if (hit) return hit.pageNumber;
+    }
+    return fallback || null;
+  }
+
+  /** Recognizes language-specific decision traps and comparison rules when genuinely taught in prose. */
+  function readConcepts({ text, lines, startPage } = {}) {
+    const t = String(text || '');
+    const basePage = startPage || (lines && lines[0] && lines[0].pageNumber) || null;
+    const out = [];
+    const pushCard = (subtype, front, back, re) => {
+      const page = findConceptPage(lines, re, basePage);
+      out.push({
+        front, back, category: 'Rule', kind: 'rule', sourceKind: 'rule', page,
+        rule: { kind: 'branch', form: 'concept', subtype, page, statement: back },
+      });
+    };
+    if (/\.equals\s*\(/.test(t) && /\bnever\s+use\s*==\s*to\s+compare\s+strings|\bsame\s+location\b|\bstring1\.equals/i.test(t)) {
+      pushCard('string-equals', 'String content equality vs ==',
+        'Use equals to compare String contents; == compares whether object references point to the same memory location.',
+        /\.equals\s*\(|same\s+location/i);
+    }
+    if (/\bcompareTo\b/.test(t) && /\blexicographic\s+order/i.test(t)) {
+      pushCard('compare-to', 'Lexicographic ordering with compareTo',
+        'compareTo returns < 0 when the first string precedes the second lexicographically (uppercase before lowercase, shorter prefix first).',
+        /\bcompareTo\b|lexicographic/i);
+    }
+    if (/\bnull\s+reference\b|\b==\s*null\b/.test(t) && /\bempty\s+string\b/i.test(t)) {
+      pushCard('null-empty', 'Testing for null vs empty string',
+        'Test a reference for null with == null (never .equals); null means no object whereas "" is a length-0 String object.',
+        /\bnull\s+reference\b|==\s*null/i);
+    }
+    if (/\bsemicolon\s+after\s+the\s+if\b|\bdo-nothing\s+statement\b/i.test(t)) {
+      pushCard('dangling-semi', 'Dangling semicolon after an if header',
+        'A semicolon right after if (cond); forms an empty body, causing any following braced block to execute unconditionally.',
+        /semicolon\s+after\s+the\s+if|do-nothing\s+statement/i);
+    }
+    if (/\bMath\.abs\s*\(/.test(t) && /\bEPSILON\b/.test(t)) {
+      pushCard('float-epsilon', 'Floating-point tolerance comparison',
+        'Compare floating-point values with Math.abs(x - y) <= EPSILON rather than == because rounding leaves tiny residuals.',
+        /Math\.abs|EPSILON/);
+    }
+    return out;
+  }
+
+  const api = { read, readConcepts, cards, chainAt, choiceIn };
   PDFStudy.branchRules = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
