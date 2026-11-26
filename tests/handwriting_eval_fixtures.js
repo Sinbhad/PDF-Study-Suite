@@ -3,13 +3,15 @@
  * alignment, category grouping, kept-only scoring, calibration buckets and the PNG reader.
  * Run: node tests/handwriting_eval_fixtures.js
  */
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const tool = (f) => require(path.join(__dirname, '..', 'tools', f));
 const m = tool('eval-metrics.js');
 const sc = tool('eval-score.js');
 const png = tool('eval-png.js');
 const { imageToPdf } = tool('eval-pdf.js');
-const { buildSummary, markdown } = tool('eval-report.js');
+const { loadMetadata, scoreFolder, buildSummary, markdown, splitTable } = tool('eval-report.js');
 
 let passed = 0;
 let failed = 0;
@@ -107,6 +109,68 @@ check('png: not a PNG is refused', throwsLike(() => png.decodePng(Buffer.from('h
 const doc = imageToPdf(png.encodePng(rgba, 2, 2, 6, 0), 'png');
 const docText = doc.pdf.toString('latin1');
 check('pdf: PNG page embeds a FlateDecode RGB image', doc.w === 2 && doc.h === 2 && /^%PDF-1\.4/.test(docText) && /\/FlateDecode/.test(docText) && /\/DeviceRGB/.test(docText) && /%%EOF\n$/.test(docText));
+
+// 9. Domain categories, split resolution, and split tables
+check('domain: DOMAIN_CATEGORIES and SPLITS exported',
+  Array.isArray(sc.DOMAIN_CATEGORIES) && sc.DOMAIN_CATEGORIES.join(',') === 'Math,Science,Business' &&
+  Array.isArray(sc.SPLITS) && sc.SPLITS.join(',') === 'train,eval');
+check('domain: normalizeSplit handles case, whitespace, and invalid values',
+  sc.normalizeSplit('TRAIN') === 'train' && sc.normalizeSplit(' eval ') === 'eval' &&
+  sc.normalizeSplit('val') === null && sc.normalizeSplit(null) === null);
+check('domain: resolveCategory preserves categoryOf without inferDomain and resolves domain with meta',
+  sc.resolveCategory('math-01.jpg') === 'Other' &&
+  sc.resolveCategory('math-01.jpg', { inferDomain: true }) === 'Math' &&
+  sc.resolveCategory('science-02.jpg', { inferDomain: true }) === 'Science' &&
+  sc.resolveCategory('business-03.jpg', { inferDomain: true }) === 'Business' &&
+  sc.resolveCategory('arbitrary.jpg', { category: 'math' }) === 'Math' &&
+  sc.resolveCategory('arbitrary.jpg', { domain: 'science' }) === 'Science' &&
+  sc.resolveCategory('neat-01.jpg', { category: 'Business' }) === 'Business');
+
+check('report: splitTable and markdown omit split sections when pages have no split',
+  splitTable(buildSummary(pages)) === '' && !/## By split/.test(md) && !/\| Split \|/.test(md));
+
+const splitPages = [
+  sc.scorePage(rec('math-01.jpg', [['x = 2', 0.9]]), ['x = 2'], { inferDomain: true, split: 'train' }),
+  sc.scorePage(rec('math-02.jpg', [['x = 9', 0.9]]), ['x = 3'], { inferDomain: true, split: 'eval' }),
+  sc.scorePage(rec('science-01.jpg', [['H2O', 0.9]]), ['H2O'], { category: 'Science', split: 'train' }),
+  sc.scorePage(rec('business-01.jpg', [['$10.00', 0.9]]), ['$10.00'], { domain: 'business', split: 'eval' }),
+];
+const sg = sc.groupSummary(splitPages);
+check('groups: domain categories count as real and populate byCategory',
+  sg.byCategory.Math.pages === 2 && sg.byCategory.Science.pages === 1 && sg.byCategory.Business.pages === 1 &&
+  sg.real.pages === 4 && sg.synthetic.pages === 0, sg);
+check('groups: bySplit and byCategorySplit populated when splits exist',
+  sg.bySplit.train.pages === 2 && sg.bySplit.eval.pages === 2 &&
+  sg.byCategorySplit['Math:train'].all.cer === 0 && sg.byCategorySplit['Math:eval'].all.cer > 0, sg);
+
+const splitSummary = buildSummary(splitPages);
+const splitMd = markdown(splitSummary);
+check('report: splitTable and markdown include split section and Split column when splits exist',
+  /Math:train/.test(splitTable(splitSummary)) && /## By split/.test(splitMd) && /\| Split \|/.test(splitMd));
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hw-eval-meta-'));
+try {
+  const imgDir = path.join(tmpDir, 'imgs');
+  const outDir = path.join(tmpDir, 'out');
+  fs.mkdirSync(imgDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(imgDir, 'TRANSCRIPTS.json'), JSON.stringify({
+    'math-01.jpg': { lines: ['x = 2'], category: 'Math', split: 'train' },
+    'note-99.jpg': { lines: ['total 5'], domain: 'Business' },
+  }));
+  fs.writeFileSync(path.join(imgDir, 'SPLITS.json'), JSON.stringify({ 'note-99.jpg': 'eval' }));
+  fs.writeFileSync(path.join(outDir, 'math-01.jpg.json'), JSON.stringify(rec('math-01.jpg', [['x = 2', 0.9]])));
+  fs.writeFileSync(path.join(outDir, 'note-99.jpg.json'), JSON.stringify(rec('note-99.jpg', [['total 5', 0.9]])));
+  const meta = loadMetadata(imgDir);
+  const scored = scoreFolder(outDir, { 'math-01.jpg': ['x = 2'], 'note-99.jpg': ['total 5'] }, meta);
+  const filtered = scoreFolder(outDir, { 'math-01.jpg': ['x = 2'], 'note-99.jpg': ['total 5'] }, meta, { split: 'eval' });
+  check('report: loadMetadata + scoreFolder reads TRANSCRIPTS.json and SPLITS.json and filters split',
+    meta['math-01.jpg'].category === 'Math' && meta['note-99.jpg'].split === 'eval' &&
+    scored.length === 2 && scored[1].category === 'Business' && scored[1].split === 'eval' &&
+    filtered.length === 1 && filtered[0].file === 'note-99.jpg');
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
 
 console.log(`handwriting_eval_fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

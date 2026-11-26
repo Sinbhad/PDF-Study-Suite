@@ -319,23 +319,26 @@ async function orientationTests() {
 }
 
 async function tinyBoxTests() {
-  const boxes = [{ x: 0, y: 0, w: 60, h: 10 }, { x: 0, y: 20, w: 9, h: 10 }, { x: 20, y: 20, w: 11, h: 10 }, { x: 0, y: 40, w: 14, h: 10 }];
+  const boxes = [{ x: 0, y: 0, w: 60, h: 10 }, { x: 0, y: 20, w: 5, h: 10 }, { x: 20, y: 20, w: 7, h: 10 }, { x: 0, y: 40, w: 9, h: 10 }];
   const prep = {
     plan: () => ({ bin: { data: new Uint8Array(1), w: 1, h: 1 }, medH: 10, inverted: false, lines: boxes.map((box, i) => ({ index: i, box, regions: [{ box }] })) }),
     cropFor: () => ({ data: new Uint8Array(40).fill(200), w: 10, h: 4 }),
   };
-  const readWith = async (engine, canvasEngine) => {
+  const readWith = async (engine, canvasEngine, kindFn) => {
     const out = [];
-    const h = S.core.createHandler({ engine, canvasEngine, raster: S.raster, segmenter: { classifyRegion: () => 'text' }, prep, post: (m) => out.push(m) });
+    const h = S.core.createHandler({ engine, canvasEngine, raster: S.raster, segmenter: { classifyRegion: kindFn || (() => 'text') }, prep, post: (m) => out.push(m) });
     await h.handle({ type: 'page', jobId: 1, pageNumber: 1, gray: new Uint8Array(100 * 60).fill(255), width: 100, height: 60, scale: 1, angle: 0 });
     return out.find((m) => m.type === 'page-done').result;
   };
   const pp = { name: 'ppocr-v5', reads: 0, async load() { return { available: true, reason: '' }; }, async recognise() { this.reads++; return { text: 'printed words here', confidence: 0.9, kind: 'text' }; }, threads: () => 1 };
   const result = await readWith(nullEngine, pp);
   const regs = result.lines.flatMap((l) => l.regions);
-  check('tiny boxes: with PP-OCR a box narrower than MIN_READ_ASPECT times its height is not read', pp.reads === 2 && S.core.MIN_READ_ASPECT === 1.2, String(pp.reads));
+  check('tiny boxes: with PP-OCR a non-math box narrower than MIN_READ_ASPECT times its height is not read', pp.reads === 2 && S.core.MIN_READ_ASPECT === 0.75, String(pp.reads));
   check('tiny boxes: they come back as read-as-nothing pieces, which the noise rule discards', regs.length === 4 && regs[1].text === '' && regs[2].text === '' && regs[1].source === 'model' && regs[0].text && regs[3].text && result.timing.tiny === 2, JSON.stringify(regs.map((r) => r.text)));
   check('tiny boxes: the result says where the time went', result.timing.pieces === 4 && result.timing.plans === 1 && result.timing.probes === 1 && result.timing.orient >= 0 && result.timing.read >= 0, JSON.stringify(result.timing));
+  const ppMath = { name: 'ppocr-v5', reads: 0, async load() { return { available: true, reason: '' }; }, async recognise(_c, k) { this.reads++; return { text: 'x', confidence: 0.8, kind: k }; }, threads: () => 1 };
+  await readWith(nullEngine, ppMath, () => 'math');
+  check('tiny boxes: math regions bypass MIN_READ_ASPECT on PP-OCR pages', ppMath.reads === 4, String(ppMath.reads));
   const hw = S.mockEngine();
   await readWith(hw, null);
   check('tiny boxes: the handwriting model still reads every box', hw.calls.length === 4, String(hw.calls.length));
@@ -393,7 +396,7 @@ async function knownUprightTests() {
 async function mixedMaskTests() {
   const geo = src('pdf', 'ink-geometry.js');
   const merge = src('pdf', 'ocr-merge.js');
-  check('pipeline: READER_VERSION updated to ppocr-v5.2026-11-23', pipe.READER_VERSION === 'ppocr-v5.2026-11-23', pipe.READER_VERSION);
+  check('pipeline: READER_VERSION updated to ppocr-v5.2026-11-26', pipe.READER_VERSION === 'ppocr-v5.2026-11-26', pipe.READER_VERSION);
 
   // Mixed page where readBoxes covers < 55% of the page area: typed side must be masked out before OCR
   const W = 800;

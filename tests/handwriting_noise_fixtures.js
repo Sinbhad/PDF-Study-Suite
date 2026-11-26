@@ -66,6 +66,10 @@ function ruleTests() {
   check('kept: what the student typed or confirmed, however short', !noise.isNoise(piece('pH', 1, { source: 'user' })) && !noise.isNoise(piece('', 1, { source: 'user' })));
   check('kept: a piece waiting to be typed in (no reader ran)', !noise.isNoise(piece('', 0, { source: 'manual' })));
   check('kept: maths that was read as something', !noise.isNoise(piece('x', 0.4, { kind: 'math' })) && noise.isNoise(piece('', 0, { kind: 'math' })));
+  check('kept: confident short math, science and business expressions', !noise.isNoise(piece('x = 2', 0.9)) && !noise.isNoise(piece('a + b', 0.85))
+    && !noise.isNoise(piece('$5', 0.9)) && !noise.isNoise(piece('pH', 0.9)) && !noise.isNoise(piece('5 g', 0.9))
+    && !noise.isNoise(piece('°C', 0.9)) && !noise.isNoise(piece('Δx', 0.9)) && !noise.isNoise(piece('79', 0.9)));
+  check('shape: Greek symbols count as letters', noise.shape('Δx').letters === 2 && noise.shape('Δx').run === true);
   check('rule: the numbers are named constants', noise.MIN_CHARS === 3 && noise.LINE_WORDS === 2 && noise.LINE_CHARS === 5 && noise.LOW_CONFIDENCE === merge.LOW_CONFIDENCE && noise.LOW_CONFIDENCE === ocr.LOW_CONFIDENCE);
 }
 
@@ -150,6 +154,14 @@ function heldOrPictureTests() {
   const three = imagePage(3);
   ocr.applyToPage(three, resultOf(3, unsureLines.slice(0, 3)));
   check('hold: HOLD_MIN_LINES unsure lines are enough to hold the page', three.ink.held === true && three.ink.picture === false && ocr.lowConfidence(three).length === 3);
+
+  // numeric/currency business ledger: confident amounts stay out of picture:true; unsure amounts hold rather than wipe
+  const ledger = imagePage(7);
+  ocr.applyToPage(ledger, resultOf(7, [['$12.50', 0.92, 80, 100, 120], ['100', 0.95, 80, 140, 80], ['45.00', 0.88, 80, 180, 110]]));
+  check('ledger: numeric/currency page is not misclassified as a picture', ledger.ink.picture === false && ledger.ink.held === false && ledger.lines.length === 3, JSON.stringify(ledger.ink));
+  const unsureLedger = imagePage(8);
+  ocr.applyToPage(unsureLedger, resultOf(8, [['593.70', 0.4, 80, 100, 120], ['145.00', 0.35, 80, 140, 120], ['298.00', 0.45, 80, 180, 120]]));
+  check('ledger: unsure numeric rows hold the page for review instead of wiping it', unsureLedger.ink.held === true && unsureLedger.ink.picture === false && ocr.lowConfidence(unsureLedger).length === 3, JSON.stringify(unsureLedger.ink));
 
   // a stopped reading and a too-busy page decide nothing
   const stopped = Object.assign(resultOf(4, fragmentRows(10)), { partial: true });

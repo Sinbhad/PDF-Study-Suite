@@ -21,7 +21,7 @@
    * remembered between sessions (ui/ocr-cache.js) are kept under it, so change it whenever a page could read
    * differently, and every remembered page is read afresh.
    */
-  const READER_VERSION = 'ppocr-v5.2026-11-23';
+  const READER_VERSION = 'ppocr-v5.2026-11-26';
   const MIXED_MASK_MAX_SHARE = 0.55;
   let sharedClient = null;
   let idleTimer = null;

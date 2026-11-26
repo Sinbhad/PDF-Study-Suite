@@ -8,49 +8,44 @@
   const RULE_THICK = 5; // px at a 1650 px wide page: a ruled line is at most this thick
 
   /**
-   * True when a candidate horizontal-rule pixel at (x, y) bridges surviving stroke ink above
-   * and below the horizontal rule (within y - 2 .. y + 2 around the rule span) so crossing characters stay whole.
+   * True when a candidate rule pixel at (x, y) bridges surviving stroke ink on both sides
+   * of the rule span (within +/-2 px) so crossing characters stay whole.
    */
-  function isStrokeBridge(data, w, h, horizMask, x, y, thick) {
-    let rTop = y;
-    let rBot = y;
-    while (rTop > 0 && y - rTop < thick && horizMask[(rTop - 1) * w + x]) rTop--;
-    while (rBot + 1 < h && rBot - y < thick && horizMask[(rBot + 1) * w + x]) rBot++;
+  function isStrokeBridge(data, w, h, mask, x, y, thick, vertical) {
+    let rLo = vertical ? x : y;
+    let rHi = rLo;
+    const limit = vertical ? w : h;
+    const at = (u, v) => (vertical ? v * w + u : u * w + v);
+    const perp = vertical ? y : x;
+    while (rLo > 0 && (vertical ? x : y) - rLo < thick && mask[at(rLo - 1, perp)]) rLo--;
+    while (rHi + 1 < limit && rHi - (vertical ? x : y) < thick && mask[at(rHi + 1, perp)]) rHi++;
 
-    const aStart = Math.max(0, Math.min(y - 2, rTop - 2));
-    const aEnd = rTop - 1;
-    const bStart = rBot + 1;
-    const bEnd = Math.min(h - 1, Math.max(y + 2, rBot + 2));
+    const aStart = Math.max(0, Math.min((vertical ? x : y) - 2, rLo - 2));
+    const aEnd = rLo - 1;
+    const bStart = rHi + 1;
+    const bEnd = Math.min(limit - 1, Math.max((vertical ? x : y) + 2, rHi + 2));
     if (aEnd < aStart || bStart > bEnd) return false;
 
-    const xLo = Math.max(0, x - 2);
-    const xHi = Math.min(w - 1, x + 2);
-    let minAX = Infinity;
-    let maxAX = -Infinity;
-    for (let yy = aStart; yy <= aEnd; yy++) {
-      const o = yy * w;
-      for (let xx = xLo; xx <= xHi; xx++) {
-        if (data[o + xx] && !horizMask[o + xx]) {
-          if (xx < minAX) minAX = xx;
-          if (xx > maxAX) maxAX = xx;
+    const pLimit = vertical ? h : w;
+    const pLo = Math.max(0, perp - 2);
+    const pHi = Math.min(pLimit - 1, perp + 2);
+    const span = (s, e) => {
+      let minP = Infinity;
+      let maxP = -Infinity;
+      for (let u = s; u <= e; u++) {
+        for (let v = pLo; v <= pHi; v++) {
+          const idx = at(u, v);
+          if (data[idx] && !mask[idx]) {
+            if (v < minP) minP = v;
+            if (v > maxP) maxP = v;
+          }
         }
       }
-    }
-    if (minAX === Infinity) return false;
-
-    let minBX = Infinity;
-    let maxBX = -Infinity;
-    for (let yy = bStart; yy <= bEnd; yy++) {
-      const o = yy * w;
-      for (let xx = xLo; xx <= xHi; xx++) {
-        if (data[o + xx] && !horizMask[o + xx]) {
-          if (xx < minBX) minBX = xx;
-          if (xx > maxBX) maxBX = xx;
-        }
-      }
-    }
-    if (minBX === Infinity) return false;
-    return (minAX <= x && maxBX >= x) || (minBX <= x && maxAX >= x);
+      return minP === Infinity ? null : [minP, maxP];
+    };
+    const a = span(aStart, aEnd);
+    const b = span(bStart, bEnd);
+    return !!(a && b && ((a[0] <= perp && b[1] >= perp) || (b[0] <= perp && a[1] >= perp)));
   }
 
   /**
@@ -129,13 +124,18 @@
     for (const p of horizErase) {
       const x = p % w;
       const y = (p - x) / w;
-      if (isStrokeBridge(data, w, h, horizMask, x, y, thick)) continue;
+      if (isStrokeBridge(data, w, h, horizMask, x, y, thick, false)) continue;
       if (data[p]) {
         data[p] = 0;
         erased++;
       }
     }
+    const vertMask = new Uint8Array(data.length);
+    for (const p of vertErase) vertMask[p] = 1;
     for (const p of vertErase) {
+      const x = p % w;
+      const y = (p - x) / w;
+      if (isStrokeBridge(data, w, h, vertMask, x, y, thick, true)) continue;
       if (data[p]) {
         data[p] = 0;
         erased++;
@@ -188,33 +188,74 @@
   }
 
   /**
-   * Broken vertical lines (a binding edge, a dashed margin rule): columns where thin vertical ink adds up to a large
-   * share of the page height. Handwriting never stacks that much thin ink in one column.
+   * Broken vertical lines (a binding edge, a dashed margin rule): columns where vertical runs of thin ink add up
+   * to a large share of the page height. Crossing strokes are preserved and narrow aligned ledger numerals are left intact.
    */
   function stripBrokenColumns(bin, thin) {
     const { data, w, h } = bin;
-    const thinCount = new Int32Array(w);
-    const eachThinRun = (fn) => {
-      for (let y = 0; y < h; y++) {
-        const o = y * w;
-        for (let x = 0; x < w;) {
-          if (!data[o + x]) { x++; continue; }
-          let e = x;
-          while (e < w && data[o + e]) e++;
-          if (e - x <= thin) for (let k = x; k < e; k++) fn(o, k);
-          x = e;
-        }
+    const isThinAt = new Uint8Array(data.length);
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w;) {
+        if (!data[o + x]) { x++; continue; }
+        let e = x;
+        while (e < w && data[o + e]) e++;
+        if (e - x <= thin) for (let k = x; k < e; k++) isThinAt[o + k] = 1;
+        x = e;
       }
-    };
-    eachThinRun((o, x) => { thinCount[x]++; });
+    }
+    const minEdgeDash = Math.max(4, Math.min(8, Math.round(h * 0.004)));
+    const minIntDash = Math.max(8, Math.min(20, Math.round(h * 0.01)));
+    const edgeLo = Math.round(w * 0.05);
+    const edgeHi = Math.round(w * 0.95);
+    const thinCount = new Int32Array(w);
+    const isVertDash = new Uint8Array(data.length);
+    for (let x = 0; x < w; x++) {
+      const isEdge = x < edgeLo || x >= edgeHi;
+      const minDash = isEdge ? minEdgeDash : minIntDash;
+      for (let y = 0; y < h;) {
+        if (!isThinAt[y * w + x]) { y++; continue; }
+        let e = y;
+        while (e < h && isThinAt[e * w + x]) e++;
+        if (e - y >= minDash) {
+          thinCount[x] += e - y;
+          for (let yy = y; yy < e; yy++) isVertDash[yy * w + x] = 1;
+        }
+        y = e;
+      }
+    }
     const rule = new Uint8Array(w);
     let any = 0;
-    for (let x = 0; x < w; x++) if (thinCount[x] >= h * 0.12) { rule[x] = 1; any++; }
+    for (let x = 0; x < w; x++) {
+      const share = (x < edgeLo || x >= edgeHi) ? 0.12 : 0.22;
+      if (thinCount[x] >= h * share) { rule[x] = 1; any++; }
+    }
     if (!any) return 0;
+    const mask = new Uint8Array(data.length);
     const hits = [];
-    eachThinRun((o, x) => { if (rule[x] || (x > 0 && rule[x - 1]) || (x + 1 < w && rule[x + 1])) hits.push(o + x); });
-    for (const p of hits) data[p] = 0;
-    return hits.length;
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w; x++) {
+        if (!isThinAt[o + x]) continue;
+        const nearRule = rule[x] || (x > 0 && rule[x - 1]) || (x + 1 < w && rule[x + 1]);
+        if (!nearRule) continue;
+        if (isVertDash[o + x] || (x > 0 && isVertDash[o + x - 1]) || (x + 1 < w && isVertDash[o + x + 1])) {
+          mask[o + x] = 1;
+          hits.push(o + x);
+        }
+      }
+    }
+    let erased = 0;
+    for (const p of hits) {
+      const x = p % w;
+      const y = (p - x) / w;
+      if (isStrokeBridge(data, w, h, mask, x, y, thin, true)) continue;
+      if (data[p]) {
+        data[p] = 0;
+        erased++;
+      }
+    }
+    return erased;
   }
 
   PDFStudy.hwRuleStrip = { stripRules, stripDenseBands, stripBrokenColumns };

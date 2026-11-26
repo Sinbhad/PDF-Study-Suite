@@ -134,8 +134,10 @@
     const t = String(text == null ? '' : text).trim();
     if (t.length < 2) return 0;
     if (/(.)\1{5,}/.test(t)) return 0.35;
-    const alnum = (t.match(/[A-Za-z0-9]/g) || []).length;
-    if (alnum / t.length < 0.5) return 0.35;
+    const compact = t.replace(/\s+/g, '');
+    const alnum = (compact.match(/[A-Za-z0-9À-ɏΑ-Ωα-ω∆Ωµ$£€¥¢]/g) || []).length;
+    const ops = alnum >= 2 ? (compact.match(/[=+−×÷^*/<>≤≥≈≠√∫∑()[\]]/g) || []).length : 0;
+    if ((alnum + ops) / compact.length < 0.5) return 0.35;
     if (t.split(/\s+/).some((tok) => tok.length >= 8 && !/[aeiouyAEIOUY]/.test(tok))) return 0.35;
     return 0.7;
   }

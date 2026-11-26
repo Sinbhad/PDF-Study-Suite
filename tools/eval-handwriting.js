@@ -8,6 +8,7 @@
  *
  * Usage: node tools/eval-handwriting.js <image-folder> --out=<results-folder> [options]
  *   --only=substring    only images whose file name contains this
+ *   --split=train|eval  only images belonging to the given split (from TRANSCRIPTS.json / SPLITS.json)
  *   --force             re-run images that already have a result JSON (and rebuild their crop previews)
  *   --score-only        do not start the browser: re-score the JSON files already in --out
  *   --crops=a,b,c       debug previews for images whose name contains any of these (default off):
@@ -22,7 +23,8 @@ const path = require('path');
 const { imageToPdf, kindOf } = require('./eval-pdf.js');
 const { findBrowser, openApp } = require('./eval-browser.js');
 const { writeCrops } = require('./eval-crops.js');
-const { writeReport, categoryTable } = require('./eval-report.js');
+const { normalizeSplit } = require('./eval-score.js');
+const { loadMetadata, writeReport, categoryTable, splitTable } = require('./eval-report.js');
 
 const args = process.argv.slice(2);
 const flags = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => {
@@ -31,8 +33,16 @@ const flags = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) 
 }));
 const dir = args.find((a) => !a.startsWith('--'));
 if (!dir || !flags.out || flags.out === true || !fs.existsSync(dir)) {
-  console.error('usage: node tools/eval-handwriting.js <image-folder> --out=<results-folder> [--only=s] [--force] [--score-only] [--crops=a,b]');
+  console.error('usage: node tools/eval-handwriting.js <image-folder> --out=<results-folder> [--only=s] [--split=train|eval] [--force] [--score-only] [--crops=a,b]');
   process.exit(2);
+}
+let splitFilter = null;
+if (flags.split != null) {
+  splitFilter = normalizeSplit(flags.split);
+  if (!splitFilter) {
+    console.error(`invalid --split=${flags.split}; expected train or eval`);
+    process.exit(2);
+  }
 }
 const TIMEOUT = (Number(flags.timeout) || 1200) * 1000;
 const cropKeys = typeof flags.crops === 'string' ? flags.crops.split(',').map((s) => s.trim()).filter(Boolean) : [];
@@ -96,11 +106,18 @@ async function runBrowser(files) {
 
 async function main() {
   fs.mkdirSync(flags.out, { recursive: true });
-  const files = fs.readdirSync(dir).filter((f) => kindOf(f) && (!flags.only || f.includes(flags.only))).sort();
+  const meta = splitFilter ? loadMetadata(dir) : null;
+  const files = fs.readdirSync(dir).filter((f) => {
+    if (!kindOf(f)) return false;
+    if (flags.only && !f.includes(flags.only)) return false;
+    if (splitFilter && normalizeSplit(meta && meta[f] && meta[f].split) !== splitFilter) return false;
+    return true;
+  }).sort();
   if (!flags['score-only']) await runBrowser(files);
-  const summary = writeReport(flags.out, dir);
+  const summary = writeReport(flags.out, dir, splitFilter ? { split: splitFilter } : undefined);
   if (!summary) { console.log('No TRANSCRIPTS.json in the image folder: results not scored.'); return; }
-  console.log(`\n${categoryTable(summary)}\n\nWritten: ${path.join(flags.out, 'summary.md')} and summary.json`);
+  const st = splitTable(summary);
+  console.log(`\n${categoryTable(summary)}${st ? `\n\n${st}` : ''}\n\nWritten: ${path.join(flags.out, 'summary.md')} and summary.json`);
 }
 
 main().then(() => process.exit(0), (err) => { console.error(String((err && err.stack) || err)); process.exit(1); });

@@ -56,7 +56,8 @@
     const min = p.length ? Math.min(...p) : 0;
     let confidence = t ? util().lineConfidence(p, t).confidence : 0;
     if (tile) confidence = Math.pow(confidence, TILE_POWER);
-    if (t.replace(/\s/g, '').length <= 2) confidence = Math.min(confidence, SHORT_CAP);
+    const compact = t.replace(/\s/g, '');
+    if (compact.length <= 1 || (compact.length === 2 && min < 0.85)) confidence = Math.min(confidence, SHORT_CAP);
     return { confidence, mean, min, chars: p.length };
   }
 

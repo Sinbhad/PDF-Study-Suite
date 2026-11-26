@@ -447,3 +447,55 @@ What is still not handled:
 
 Not measured: real handwriting, a held page of real handwriting, the hosted page, a private window in a real
 browser, a phone, one-thread speed on these decks. The fetch script was not run.
+
+## Math, science and business manuscripts: pipeline fixes and held-out check (2026-11-26)
+
+**Short version.** On 27 real English handwritten pages across Math, Science and Business (18th- to 20th-century pen-on-paper notebooks, geometry problems, lab logs and account ledgers in `vendor/hw/corpus-en/`, split 18 `train` / 9 held-out `eval` with zero writer or source overlap), pipeline fixes eliminated the `too-many-regions` failure on a dense multi-column ledger (`business-03`), cut missed reference lines from 227 to 202, and raised kept line coverage from 4.2% to 4.8% while trimming overall character error rate slightly from 67.8% to 67.4%. Held-out `eval` moved in lockstep with `train` (67.8% to 67.7% CER; kept coverage 6.8% to 8.0%). As before, the PP-OCRv5 mobile recogniser itself is the main accuracy ceiling on cursive handwriting and stacked equations: 91.4% of pieces still fall below the 0.6 confidence cut.
+
+### What was run
+
+- **Corpus:** 27 real English pages in `vendor/hw/corpus-en/` (9 Math, 9 Science, 9 Business; 6 `train` and 3 `eval` per domain; 736 reference lines in `TRANSCRIPTS.json`). Diagnostic inspection and parameter choices used `train` pages only; `eval` pages were scored before and after without tuning on them.
+- **Tool:** `node tools/eval-handwriting.js vendor/hw/corpus-en --out=<dir>` in headless Edge with PP-OCRv5 (4 WebAssembly threads, `crossOriginIsolated = true`). `READER_VERSION` in `src/hw/hw-pipeline.js` was bumped to `'ppocr-v5.2026-11-26'`.
+
+### What changed in the code
+
+- **Numeric and currency ledgers (`src/pdf/ocr-merge.js`):** `judge()` previously counted only alphabetic words (`[A-Za-zÀ-ɏ]{2,}`), so pages of confident dollar amounts and numbers (`$12.50`, `100`, `45.00`) could be misclassified as `picture: true` and wiped. `judge()` now counts multi-digit and currency tokens alongside words for both confident counts and unsure-line holds, while `additions()` keeps word-only filtering so measurement labels beside typed slides are still left out.
+- **Math region kind propagation (`src/hw/engine-model.js`, `src/hw/engine-ppocr.js`):** Both engines hardcoded `kind: 'text'` on every return value, overwriting `segmenter.classifyRegion` `'math'` guesses in `hw-worker-core.js` and making math preservation in `ocr-noise.js` unreachable. Non-prose regions classified as `'math'` now keep `kind: 'math'` (in PP-OCR, gated on math syntax so false-positive prose/word reads stay `'text'`).
+- **Short math, science and business expressions (`src/pdf/ocr-noise.js`, `src/hw/ppocr-ctc.js`, `src/hw/engine-util.js`):** `ocr-noise.js` now includes Greek letters (`Α-Ω`, `α-ω`, `∆`, `Ω`, `µ`) in `LETTER` and preserves confident (`>= 0.6`) short currency (`$5`), unit (`5 g`, `°C`), chemical (`pH`), 2-digit (`79`), and operator expressions (`x = 2`, `a + b`, `Δx`). `ppocr-ctc.js` keeps `SHORT_CAP = 0.5` for 1-character reads and uncertain 2-character reads (`min < 0.85`), while letting high-certainty 2-character reads pass `>= 0.6`. `engine-util.js` `heuristicConfidence()` now counts over non-whitespace characters and math operators (when >= 2 alphanumeric/currency characters are present), so spaced equations like `x = 2` are no longer capped at `0.35`.
+- **Narrow cells and multi-column ledgers (`src/hw/hw-worker-core.js`):** `MIN_READ_ASPECT` was lowered from `1.2` to `0.75` and bypassed when `guess === 'math'`, keeping narrow numeric cells and stacked math while still skipping tall vertical slivers. Multi-column tabular pages (`>= 20` lines averaging `>= 1.35` regions per line) now allow up to `MAX_TABULAR = 200` regions instead of aborting at `MAX_REGIONS = 120`.
+- **Vertical rule bridges and ledger columns (`src/hw/rule-strip.js`):** `isStrokeBridge()` now protects strokes crossing vertical rules in `vertErase` just as in `horizErase`. `stripBrokenColumns()` now requires vertical dash runs (`>= 4–8` px in the outer 5% page margins at `>= 12%` height; `>= 8–20` px in the interior at `>= 22%` height) and checks `isStrokeBridge()`, preserving narrow aligned ledger digits and crossing strokes while still clearing scan borders and dashed margin rules.
+
+### Before and after by split and domain
+
+| Group | Pages | CER before | CER after | WER before | WER after | Kept CER before / after | Kept coverage before / after | Missed before / after | Low before / after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **All pages** | 27 | 67.8% | **67.4%** | 92.1% | 92.2% | 98.7% / **98.5%** | 4.2% / **4.8%** | 227 / **202** | 93.5% / **91.4%** |
+| **Train split** | 18 | 67.9% | **67.2%** | 92.2% | 92.1% | 99.2% / **99.1%** | 2.8% / **3.0%** | 180 / **156** | 95.9% / **94.1%** |
+| **Held-out eval split** | 9 | 67.8% | **67.7%** | 92.0% | 92.2% | 98.0% / **97.3%** | 6.8% / **8.0%** | 47 / **46** | 86.8% / **85.9%** |
+| Math (all) | 9 | 65.6% | **65.5%** | 91.1% | 91.2% | 98.8% / **98.7%** | 2.7% / **2.7%** | 40 / **37** | 92.9% / **92.7%** |
+| Math (train / eval) | 6 / 3 | 60.8% / 73.0% | **60.8% / 72.7%** | 89.2% / 94.4% | 89.2% / 94.5% | 98.5% / 99.2% -> **98.4% / 99.2%** | 3.9% / 0.9% -> **3.9% / 0.9%** | 27 / 13 -> **25 / 12** | 91.9% / 95.7% -> **91.5% / 96.0%** |
+| Science (all) | 9 | 66.1% | **65.9%** | 91.3% | 91.3% | 99.0% / **98.3%** | 2.3% / **3.4%** | 54 / **47** | 95.6% / **94.1%** |
+| Science (train / eval) | 6 / 3 | 67.9% / 62.8% | **67.6% / 62.7%** | 92.6% / 88.9% | 92.6% / 89.0% | 99.4% / 98.1% -> **99.4% / 96.3%** | 2.3% / 2.4% -> **2.3% / 5.4%** | 40 / 14 -> **33 / 14** | 95.5% / 95.9% -> **95.1% / 92.1%** |
+| Business (all) | 9 | 72.6% | **71.5%** | 94.1% | 94.1% | 98.4% / **98.4%** | 8.5% / **9.0%** | 133 / **118** | 92.6% / **87.5%** |
+| Business (train / eval) | 6 / 3 | 74.6% / 67.8% | **73.0% / 68.1%** | 94.4% / 93.2% | 94.3% / 93.6% | 99.5% / 96.0% -> **99.4% / 96.0%** | 2.4% / 23.0% -> **3.1% / 23.0%** | 113 / 20 -> **98 / 20** | 98.1% / 71.0% -> **95.6% / 72.2%** |
+
+Errors dropped from 1 (`business-03-nantucket-ag-society-1856.jpg`, `too-many-regions`, 100.0% CER before to 90.6% CER after) to 0. Average throughput was 8.2 s/page (0.36 s/piece) after vs 7.2 s/page (0.27 s/piece) before.
+
+### Confidence calibration on the 27 real pages
+
+Matched reference lines by piece confidence (after, all 27 pages; 506 low-confidence and 28 kept matched lines):
+
+| Confidence | Lines (All) | Mean line CER (All) | Lines (Train) | Mean line CER (Train) | Lines (Eval) | Mean line CER (Eval) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.0 to 0.2 | 70 | 79.2% | 59 | 79.5% | 11 | 77.6% |
+| 0.2 to 0.4 | 322 | 57.0% | 227 | 57.4% | 95 | 56.3% |
+| 0.4 to 0.6 | 114 | 51.3% | 68 | 41.6% | 46 | 65.7% |
+| 0.6 to 0.8 (kept) | 17 | 60.2% | 8 | 64.4% | 9 | 56.4% |
+| 0.8 to 1.0 (kept) | 11 | 77.7% | 4 | 45.4% | 7 | 96.2% |
+
+### Remaining limitations
+
+1. **Recogniser accuracy on historical cursive:** PP-OCRv5 mobile misreads most 18th- and 19th-century cursive crops even when line boxes are clean, keeping 91.4% of pieces below 0.6 and making high-confidence short/numeric reads unreliable on cursive digits (11 kept lines in `0.8-1.0` averaged 77.7% line CER).
+2. **2D math notation and subscripts/superscripts:** The 1D CTC recogniser flattens stacked fractions, integrals, and superscripts/subscripts into single lines, and `vocab.json` lacks Unicode subscript digits (`₀-₉`).
+3. **Mixed-scale receipts and dense ledger rows:** Pages combining a large decorative header with small receipt lines (`business-05`) can still overestimate `lineMetrics` pitch/height and drop smaller lines; tabular rows with 4+ separate column cells exceed `alignLines(..., maxMerge = 3)` during scoring.
+

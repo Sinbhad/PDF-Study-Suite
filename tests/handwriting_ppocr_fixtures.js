@@ -85,7 +85,11 @@ function ctcTests() {
   const unsure = C.lineConfidence([0.9, 0.5, 0.6, 0.7, 0.4, 0.8, 0.5, 0.6], 'Fiproni Hck');
   check('lineConfidence: clean read well above 0.6, unsure read below', good.confidence > 0.85 && unsure.confidence < 0.6, `${good.confidence} ${unsure.confidence}`);
   check('lineConfidence: stats are raw mean, min and count', near(unsure.mean, 0.625) && near(unsure.min, 0.4) && unsure.chars === 8);
-  check('lineConfidence: one or two characters held back', C.lineConfidence([1, 1], '42').confidence < 0.6 && C.lineConfidence([1], 'v').confidence < 0.6);
+  check('lineConfidence: single char and uncertain 2-char held back, confident 2-char kept',
+    C.lineConfidence([1], 'v').confidence < 0.6
+    && C.lineConfidence([0.8, 0.9], '42').confidence < 0.6
+    && C.lineConfidence([0.98, 0.98], '42').confidence >= 0.6
+    && C.lineConfidence([0.97, 0.98], '$5').confidence >= 0.6);
   check('lineConfidence: junk and empty held back', C.lineConfidence(Array(10).fill(0.99), '#.;,-#.;,-').confidence < 0.6 && C.lineConfidence([], '').confidence === 0);
 }
 
@@ -124,6 +128,15 @@ async function engineTests() {
   check('engine (fake runtime): line confidence and stats', line.confidence > 0.6 && line.stats && near(line.stats.mean, 0.97) && line.stats.chars === 5, JSON.stringify(line));
   const rc = await fake.recognise({ data: new Uint8Array(400 * 40).fill(255), w: 400, h: 40 }, 'math');
   check('engine (fake runtime): recognise() contract', rc.text === 'Hi Ho' && rc.kind === 'text' && rc.confidence > 0.6, JSON.stringify(rc));
+  const vocabM = ['<blank>', 'x', '=', '2', ' '];
+  const fakeMath = E.create({
+    baseUrl: 'http://localhost/app/',
+    fetchFn: async (u) => ({ ok: true, json: async () => vocabM, arrayBuffer: async () => Uint8Array.from(files[u.split('/').pop()] || [0]).buffer }),
+    importModule: async () => fakeOrt('x = 2', vocabM),
+  });
+  await fakeMath.load();
+  const rm = await fakeMath.recognise({ data: new Uint8Array(400 * 40).fill(255), w: 400, h: 40 }, 'math');
+  check('engine (fake runtime): math syntax preserves math kind', rm.text === 'x = 2' && rm.kind === 'math' && rm.confidence > 0.6, JSON.stringify(rm));
   let stops = 0;
   const st = await fake.readTile({ rgba: rgbaOf(200, 100, [255, 255, 255, 255]), width: 200, height: 100 }, { lineHeight: 24, shouldStop: () => ++stops > 0 });
   check('engine (fake runtime): shouldStop ends the tile', st.cancelled === true && st.lines.length === 0);

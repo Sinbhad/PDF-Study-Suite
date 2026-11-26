@@ -20,6 +20,9 @@ URL. "Not published" means no primary source gives the number; "ESTIMATE" marks 
   (`src/ui/background-read.js`). Each page's result is remembered per document (`src/ui/ocr-cache.js`), and
   fragments from photographs and diagrams are discarded before anything is counted or listed for review
   (`src/pdf/ocr-noise.js`). `docs/HANDWRITING-RESULTS.md` has the measurements.
+- **Data factory & regression gate:** `tools/hw-factory.py` orchestrates corpus pin/license checks, fail-closed
+  fetching, deterministic line-crop export, browser OCR evaluation across `train`/`eval` splits and `Math`/`Science`/`Business`
+  domains, unit/contract checks, and release scorecards; see `docs/HANDWRITING-DATA-FACTORY.md`.
 
 Section 8 records what was checked with the real model; it settles R3 and R4 and replaces the confidence
 proposal in 5.7. Sections 9 to 11 record what changed after measuring on real lines (model files, crop

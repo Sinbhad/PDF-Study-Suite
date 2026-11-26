@@ -23,6 +23,8 @@
    * still catching pages that shatter into fragments (about 1 s per region, so 120 is already two minutes).
    */
   const MAX_REGIONS = 120;
+  /** Multi-column tabular pages (ledgers, registers) legitimately hold more cells across rows. */
+  const MAX_TABULAR = 200;
   /** A scanned book page is all print: 60 lines cut in two or three pieces each is normal there, not a sign of clutter. */
   const MAX_PRINTED = 320;
   const clamp01 = (v) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
@@ -35,14 +37,10 @@
    */
   const SECOND_MEAN = 0.88;
   /**
-   * On a page PP-OCR reads, a box narrower than this many times its height is not sent to the recogniser. By the
-   * proportions of ordinary letters three characters need a box about twice as wide as it is tall, so such a box
-   * holds two characters at most, and a piece with fewer than three letters or digits is discarded as picture
-   * noise anyway (pdf/ocr-noise.js). Photographs and diagrams shatter into dozens of these. The value is a
-   * judgement from letter proportions, not a measurement; three very narrow letters ("ill") can fall under it.
-   * The handwriting model's pages keep such boxes: a lone symbol matters in handwritten maths.
+   * On a page PP-OCR reads, a box narrower than this many times its height is not sent to the recogniser unless
+   * classified as math: skips tall vertical slivers and rule remnants while keeping narrow 1-2 character cells.
    */
-  const MIN_READ_ASPECT = 1.2;
+  const MIN_READ_ASPECT = 0.75;
   const NOT_READ = { text: '', confidence: 0, kind: null };
   const tick = () => new Promise((res) => (typeof setTimeout === 'function' ? setTimeout(res, 0) : res()));
 
@@ -182,7 +180,8 @@
       const engineInfo = await ensureLoaded();
       const gray = msg.gray instanceof ArrayBuffer ? new Uint8Array(msg.gray) : msg.gray;
       const pieces = (p) => p.lines.reduce((n, l) => n + l.regions.length, 0);
-      const overfull = (p) => pieces(p) > (p.printed ? MAX_PRINTED : MAX_REGIONS);
+      const isTabular = (p) => p.lines.length >= 20 && pieces(p) >= 1.35 * p.lines.length;
+      const overfull = (p) => pieces(p) > (p.printed ? MAX_PRINTED : (isTabular(p) ? MAX_TABULAR : MAX_REGIONS));
       // PP-OCR reads a printed page, or every page when the handwriting model is not installed
       const ppFor = async (p) => {
         if (!canvas || overfull(p) || !(p.printed || !engineInfo.available)) return null;
@@ -230,8 +229,8 @@
             regions.push({ id, kind: guess, box, text: '', confidence: 0, source: 'manual' });
             continue;
           }
-          // a box with room for two characters at most is not read (PP-OCR pages only: see MIN_READ_ASPECT)
-          const tiny = !early && !!pp && reg.box.w < MIN_READ_ASPECT * reg.box.h;
+          // a narrow non-math box (< MIN_READ_ASPECT * h) is skipped on PP-OCR pages
+          const tiny = !early && !!pp && guess !== 'math' && reg.box.w < MIN_READ_ASPECT * reg.box.h;
           if (tiny) unreadTiny++;
           const skipped = !early && !tiny ? skipNonHandwriting(plan, reg.box, view.width, view.height) : null;
           const crop = early || tiny || skipped ? null : prep.cropFor(plan, view.gray, view.width, view.height, reg.box); // soft gray, dark ink on white
@@ -319,6 +318,6 @@
     return { handle };
   }
 
-  PDFStudy.hwWorkerCore = { createHandler, MAX_REGIONS, MAX_PRINTED, LOW, SECOND_MEAN, MIN_READ_ASPECT };
+  PDFStudy.hwWorkerCore = { createHandler, MAX_REGIONS, MAX_TABULAR, MAX_PRINTED, LOW, SECOND_MEAN, MIN_READ_ASPECT };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.hwWorkerCore;
 })(typeof self !== 'undefined' ? self : typeof globalThis !== 'undefined' ? globalThis : this);

@@ -22,11 +22,15 @@
   // check. On a real deck of 24 picture slides only 2 of 389 unsure pieces reach five without being a line.
   const LINE_CHARS = 5;
 
-  const LETTER = 'A-Za-zÀ-ɏ';
+  const LETTER = 'A-Za-zÀ-ɏΑ-Ωα-ω∆Ωµ';
   const LETTERS_RE = new RegExp(`[${LETTER}]`, 'g');
   const CHARS_RE = new RegExp(`[${LETTER}0-9]`, 'g');
   const WORDS_RE = new RegExp(`[${LETTER}]{2,}`, 'g');
   const RUN_RE = new RegExp(`[${LETTER}0-9]{2,}`);
+  const CURRENCY_RE = /(?:[$£€¥¢]\s*\d|\d\s*[$£€¥¢%])/;
+  const UNIT_RE = /^\d+(?:[.,]\d+)?\s*(?:[A-Za-zµΩ]{1,3}|°[CFcf]?)$/;
+  const CHEM_RE = /^(?:°[CFcf]|p[HK][a-z]?)$/;
+  const MATH_OP_RE = /[=+×÷^*/<>≤≥≈≠√∫∑Α-Ωα-ω∆Ωµ]/;
 
   const count = (text, re) => (text.match(re) || []).length;
 
@@ -42,6 +46,12 @@
   function lineLike(text) {
     const s = shape(text);
     return s.words >= LINE_WORDS || s.chars >= LINE_CHARS;
+  }
+
+  /** Valid short currency, unit, chemical, numeric, or symbolic expressions kept when read confidently. */
+  function shortValid(text, s) {
+    if (CURRENCY_RE.test(text) || /^\d{2}$/.test(text) || UNIT_RE.test(text) || CHEM_RE.test(text)) return true;
+    return s.chars >= 2 && MATH_OP_RE.test(text);
   }
 
   /**
@@ -66,8 +76,9 @@
     if (!text) return true;
     if (region.kind === 'math') return false;
     const s = shape(text);
-    if (s.chars < MIN_CHARS || !s.run) return true;
     const confidence = typeof region.confidence === 'number' ? region.confidence : 0;
+    if (confidence >= LOW_CONFIDENCE && shortValid(text, s)) return false;
+    if (s.chars < MIN_CHARS || !s.run) return true;
     return confidence < LOW_CONFIDENCE && !(s.words >= LINE_WORDS || s.chars >= LINE_CHARS);
   }
 

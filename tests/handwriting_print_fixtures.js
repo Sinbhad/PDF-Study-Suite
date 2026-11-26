@@ -224,6 +224,24 @@ const firstX = (lines) => lines.map((l) => l.regions[0].box.x);
   check('core: a printed page still has a limit', huge.calls === 0 && huge.result.skippedReason === 'too-many-regions');
   const lh = await run(5, false, [box(0, 0, 10, 10), box(0, 20, 10, 10)]);
   check('core: the result says how many letterhead lines were left out', lh.result.letterhead === 2 && hand.result.letterhead === undefined);
+
+  // multi-column tabular ledger (> MAX_REGIONS across multi-region rows) is read up to MAX_TABULAR
+  const tabOut = [];
+  const tabEng = mockEngine();
+  const tabPrep = {
+    plan: () => ({
+      bin: {}, medH: 20, printed: false, letterhead: [],
+      lines: Array.from({ length: 75 }, (_, i) => ({
+        index: i, box: box(0, i * 3, 200, 2),
+        regions: [{ box: box(0, i * 3, 80, 2) }, { box: box(100, i * 3, 80, 2) }],
+      })),
+    }),
+    cropFor: () => ({ data: new Uint8Array(4).fill(255), w: 2, h: 2 }),
+  };
+  const tabH = core.createHandler({ engine: tabEng, segmenter: { classifyRegion: () => 'text' }, prep: tabPrep, post: (m) => tabOut.push(m) });
+  await tabH.handle({ type: 'page', jobId: 2, pageNumber: 1, gray: new Uint8Array(4), width: 2, height: 2, scale: 1 });
+  const tabRes = tabOut.find((m) => m.type === 'page-done').result;
+  check('core: multi-column tabular page above MAX_REGIONS is read', tabEng.calls.length === 150 && !tabRes.skippedReason, String(tabEng.calls.length));
   console.log(`handwriting_print_fixtures: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

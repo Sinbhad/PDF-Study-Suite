@@ -81,6 +81,7 @@ function confidenceTests() {
   const loop = lc(many(12, 0.99), '0 0 0 0 0 0');
   check('lineConfidence: looped text capped at LOOP_CAP', loop.looped && loop.confidence <= util.LOOP_CAP && util.LOOP_CAP <= 0.1, JSON.stringify(loop));
   check('lineConfidence: no probabilities -> text heuristic', lc([], 'The derivative is a limit.').confidence === 0.7 && lc(null, '%%%%%%%%').confidence <= 0.35);
+  check('lineConfidence: spaced math equations are not penalized as punctuation junk', lc(many(5, 0.97), 'x = 2').confidence > 0.8 && lc(many(8, 0.97), '(x + 1)(x - 1)').confidence > 0.8);
   check('lineConfidence: short legit line keeps its score', lc([0.95, 0.9], '6').confidence > 0.8);
   check('lineConfidence: constants named for re-calibration', util.MIN_WEIGHT >= 0 && util.MIN_WEIGHT < 1 && util.MEAN_POWER >= 1 && util.MARGIN_FRAC > 0 && util.MARGIN_FRAC < 0.1);
 }
@@ -130,12 +131,15 @@ async function engineTests() {
   check('model: max_new_tokens 96 and the recorder attached', state.gen.max_new_tokens === 96 && model.MAX_NEW_TOKENS === 96 && state.gen.logits_processor.length === 1);
   check('model: text with punctuation closed up, confidence and stats', rec.text === 'at c.' && rec.confidence > 0.9 && rec.stats.tokens === 3 && Math.abs(rec.stats.min - 0.95) < 1e-4 && rec.stats.mean > 0.95 && rec.kind === 'text', JSON.stringify(rec));
   const m = await eng.recognise(gray(200, 60, 255), 'math');
-  check('model: math capped at 0.3', m.confidence <= 0.3 && m.text === 'at c.', JSON.stringify(m));
+  check('model: math capped at 0.3 and preserves math kind when non-prose', m.confidence <= 0.3 && m.text === 'at c.' && m.kind === 'math', JSON.stringify(m));
+  state.text = 'The limit is continuous';
+  const mp = await eng.recognise(gray(200, 60, 255), 'math');
+  check('model: math guess reading as prose reverts to text without cap', mp.kind === 'text' && mp.confidence > 0.6, JSON.stringify(mp));
   state.text = '0 0 0 0 0 0 0';
   const junk = await eng.recognise(gray(200, 60, 255), 'text');
   check('model: looped junk kept for review but confidence <= 0.1', junk.text === '0 0 0 0 0 0 0' && junk.confidence <= 0.1, JSON.stringify(junk));
   const deg = await eng.recognise(gray(1, 1, 0), 'text');
-  check('model: degenerate crop -> empty, no library call', deg.text === '' && deg.confidence === 0 && deg.stats.tokens === 0 && state.images.length === 3);
+  check('model: degenerate crop -> empty, no library call', deg.text === '' && deg.confidence === 0 && deg.stats.tokens === 0 && state.images.length === 4);
 
   ({ eng, state } = make([...all, encQ]));
   r = await eng.load();

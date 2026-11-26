@@ -343,6 +343,38 @@ async function strokeAndPrepTests() {
   check('rule-strip: horizontal rule erased away from crossing stroke', bin.data[60 * rw + 20] === 0 && bin.data[61 * rw + 200] === 0);
   check('rule-strip: slanted crossing stroke bridge preserved as one unbroken component', crossing.length === 1 && crossing[0].y0 <= 46 && crossing[0].y1 >= 75, JSON.stringify(crossing));
 
+  // 3b. Vertical rule bridge preservation & narrow aligned ledger column survival
+  const vbin = { data: new Uint8Array(rw * rh), w: rw, h: rh };
+  for (let y = 10; y < 110; y++) { vbin.data[y * rw + 120] = 1; vbin.data[y * rw + 121] = 1; }
+  // Slanted stroke crossing the vertical rule at y=60
+  for (let dx = -15; dx <= 15; dx++) {
+    const x = 120 + dx;
+    const y = 60 + Math.round(dx * 0.4);
+    vbin.data[y * rw + x] = 1;
+    vbin.data[(y + 1) * rw + x] = 1;
+  }
+  // Aligned narrow ledger column digits ("1" with small serif/base) stacked across 14% of height (4 rows on 120px)
+  for (let row = 0; row < 4; row++) {
+    const yTop = 12 + row * 26;
+    vbin.data[(yTop + 1) * rw + 59] = 1;
+    for (let dy = 0; dy < 4; dy++) {
+      vbin.data[(yTop + dy) * rw + 60] = 1;
+      vbin.data[(yTop + dy) * rw + 61] = 1;
+    }
+    for (let dx = -2; dx <= 3; dx++) vbin.data[(yTop + 4) * rw + 60 + dx] = 1;
+  }
+  rules.stripRules(vbin, 1);
+  const vLabel = clean.label(vbin);
+  const vCrossing = vLabel.comps.filter((c) => c.x0 <= 115 && c.x1 >= 126);
+  const ledgerInk = [0, 1, 2, 3].reduce((sum, row) => {
+    const yTop = 12 + row * 26;
+    for (let dy = 0; dy < 5; dy++) sum += vbin.data[(yTop + dy) * rw + 60];
+    return sum;
+  }, 0);
+  check('rule-strip: vertical rule erased away from crossing stroke', vbin.data[20 * rw + 120] === 0 && vbin.data[95 * rw + 121] === 0);
+  check('rule-strip: crossing stroke across vertical rule preserved as one component', vCrossing.length === 1 && vCrossing[0].x0 <= 106 && vCrossing[0].x1 >= 135, JSON.stringify(vCrossing));
+  check('rule-strip: aligned narrow ledger column digits survive stripBrokenColumns', ledgerInk === 20, String(ledgerInk));
+
   // 4. hw-worker.js loads stroke-detect.js before print-detect.js
   const workerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'hw', 'hw-worker.js'), 'utf8');
   const si = workerSrc.indexOf("'stroke-detect.js'");

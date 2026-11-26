@@ -28,6 +28,16 @@
   const ctc = () => need('hwPpocrCtc', './ppocr-ctc.js');
   const raster = () => need('hwRaster', './raster.js');
   const turn = () => need('hwPageTurn', './page-turn.js');
+  const util = () => PDFStudy.hwEngineUtil || (typeof require === 'function' ? require('./engine-util.js') : null);
+  const MATH_SYNTAX_RE = /[=+*×÷^√∫∑∏∂∇≈≠≤≥<>()[\]{}Α-Ωα-ω∆Ωµ]/;
+  const FRAC_RE = /\b[A-Za-z0-9]+\s*\/\s*[A-Za-z0-9]+\b/;
+  function hasMathSyntax(text) {
+    const t = String(text || '').trim();
+    if (!t) return false;
+    if (MATH_SYNTAX_RE.test(t) || FRAC_RE.test(t)) return true;
+    const toks = t.split(/\s+/).filter(Boolean);
+    return toks.length <= 4 && toks.some((k) => /^[A-Za-z]$/.test(k.replace(/[.,;:!?]/g, '')));
+  }
   /** One thread unless the page is cross-origin isolated (wasm-threads.js). */
   const threads = () => (PDFStudy.hwWasmThreads ? PDFStudy.hwWasmThreads.count(root) : 1);
   const msgOf = (e) => String((e && e.message) || e);
@@ -201,12 +211,15 @@
        * Read one soft-gray line crop from page-prep (same contract as hwModelEngine.recognise).
        * @returns {Promise<{text:string, confidence:number, kind:string, stats:{mean:number, min:number, chars:number}}>} never rejects
        */
-      async recognise(crop, _kind) {
+      async recognise(crop, kind) {
         const none = { text: '', confidence: 0, kind: 'text', stats: { mean: 0, min: 0, chars: 0 } };
         try {
           if (!rec || !crop || !crop.data || crop.w < 2 || crop.h < 2 || crop.data.length < crop.w * crop.h) return none;
           const r = scored(await readLine(prep().fromGray(crop)));
-          return r.text ? { text: r.text, confidence: r.confidence, kind: 'text', stats: r.stats } : none;
+          if (!r.text) return none;
+          const u = util();
+          const outKind = kind === 'math' && !(u && u.proseLike(r.text)) && hasMathSyntax(r.text) ? 'math' : 'text';
+          return { text: r.text, confidence: r.confidence, kind: outKind, stats: r.stats };
         } catch (_err) {
           return none;
         }

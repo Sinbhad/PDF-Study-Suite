@@ -34,6 +34,8 @@
   const conf = (r) => (r && typeof r.confidence === 'number' && r.confidence >= 0 ? Math.min(1, r.confidence) : 0);
   const textOf = (r) => String((r && r.text) == null ? '' : r.text).trim();
   const realWords = (text) => (String(text || '').match(/[A-Za-zÀ-ɏ]{2,}/g) || []).length;
+  const NUMERIC_RE = /(?:[$£€¥¢]\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*[$£€¥¢%]|\d+(?:[.,:/-]\d+)+|\d{2,})/g;
+  const numericTokens = (text) => (String(text || '').match(NUMERIC_RE) || []).length;
 
   function overlapArea(a, b) {
     const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
@@ -106,10 +108,10 @@
       if (!text) continue;
       if (conf(r) >= LOW_CONFIDENCE) {
         sureChars += text.length;
-        sureWords += r.kind === 'math' ? MIN_REAL_WORDS : realWords(text);
+        sureWords += r.kind === 'math' ? MIN_REAL_WORDS : realWords(text) + numericTokens(text);
       } else {
         lowChars += text.length;
-        if (looksLikeLine(text)) out.lowLines += 1;
+        if (looksLikeLine(text) || numericTokens(text) >= 1) out.lowLines += 1;
       }
     }
     out.lowShare = sureChars + lowChars ? lowChars / (sureChars + lowChars) : 0;

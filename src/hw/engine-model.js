@@ -174,8 +174,7 @@
        * never rejects
        */
       async recognise(crop, kind) {
-        const asKind = 'text'; // no math model: math regions are read as text and flagged
-        const none = { text: '', confidence: 0, kind: asKind, stats: { min: 0, mean: 0, tokens: 0 } };
+        const none = { text: '', confidence: 0, kind: 'text', stats: { min: 0, mean: 0, tokens: 0 } };
         try {
           const u = util();
           const p = pipe && T && T.RawImage ? u.prepareCrop(crop) : null;
@@ -183,9 +182,10 @@
           const image = new T.RawImage(u.grayToRgb(p.data, p.w, p.h), p.w, p.h, 3);
           const { text, probs } = await generate(image);
           const c = u.lineConfidence(probs, text);
+          const isMath = kind === 'math' && Boolean(text) && !u.proseLike(text);
           // A math-looking region stays flagged unless what was read is plainly ordinary words
-          const conf = kind === 'math' && !u.proseLike(text) ? Math.min(c.confidence, 0.3) : c.confidence;
-          return { text, confidence: text ? conf : 0, kind: asKind, stats: { min: c.min, mean: c.mean, tokens: c.tokens } };
+          const conf = isMath ? Math.min(c.confidence, 0.3) : c.confidence;
+          return { text, confidence: text ? conf : 0, kind: isMath ? 'math' : 'text', stats: { min: c.min, mean: c.mean, tokens: c.tokens } };
         } catch (_err) {
           return none;
         }

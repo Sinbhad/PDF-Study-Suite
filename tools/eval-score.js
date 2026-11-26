@@ -6,6 +6,9 @@ const { score, piecesOf, alignLines, normalise } = require('./eval-metrics.js');
 
 const LOW = 0.6;
 const CATEGORIES = ['Neat', 'Average', 'Messy', 'Digital', 'Printed', 'Synthetic']; // Printed: scanned print (tools/make-scan-fixtures.py)
+const DOMAIN_CATEGORIES = ['Math', 'Science', 'Business'];
+const SPLITS = ['train', 'eval'];
+const ALL_CATEGORIES = [...CATEGORIES, ...DOMAIN_CATEGORIES];
 
 /** Category from the file-name prefix ("neat-03-....jpg" -> "Neat"); synthetic pages are never "real". */
 function categoryOf(file) {
@@ -14,6 +17,36 @@ function categoryOf(file) {
   return CATEGORIES.includes(name) ? name : 'Other';
 }
 const isSynthetic = (file) => categoryOf(file) === 'Synthetic';
+
+function normalizeKnownCategory(raw) {
+  if (typeof raw !== 'string') return null;
+  const key = raw.trim().toLowerCase();
+  return ALL_CATEGORIES.find((c) => c.toLowerCase() === key) || null;
+}
+
+/**
+ * Resolve page category using optional metadata (`category` / `domain`), optional filename domain
+ * prefix inference (`meta.inferDomain`), or default `categoryOf(file)`.
+ */
+function resolveCategory(file, meta) {
+  if (meta && typeof meta === 'object') {
+    const explicit = normalizeKnownCategory(meta.category || meta.domain);
+    if (explicit) return explicit;
+    if (meta.inferDomain) {
+      const m = /^([a-z]+)-/i.exec(String(file));
+      const dom = m ? DOMAIN_CATEGORIES.find((c) => c.toLowerCase() === m[1].toLowerCase()) : null;
+      if (dom) return dom;
+    }
+  }
+  return categoryOf(file);
+}
+
+/** Normalise split label to 'train' | 'eval' | null. */
+function normalizeSplit(s) {
+  if (s == null) return null;
+  const v = String(s).trim().toLowerCase();
+  return SPLITS.includes(v) ? v : null;
+}
 
 /** Scores of one variant (a list of pieces) against the reference lines. */
 function scoreVariant(refLines, pieces) {
@@ -38,13 +71,17 @@ function scoreVariant(refLines, pieces) {
 /**
  * @param {object} rec per-image JSON written by eval-handwriting.js
  * @param {?string[]} refLines reference lines, or null when the page has no transcript
+ * @param {?object} meta optional metadata ({ category, domain, split, inferDomain })
  */
-function scorePage(rec, refLines) {
+function scorePage(rec, refLines, meta) {
   const regions = rec.result && Array.isArray(rec.result.lines) ? rec.result.lines.flatMap((l) => l.regions || []) : [];
+  const category = resolveCategory(rec.file, meta || rec);
+  const split = normalizeSplit((meta && meta.split) || rec.split);
   const out = {
     file: rec.file,
-    category: categoryOf(rec.file),
-    synthetic: isSynthetic(rec.file),
+    category,
+    split,
+    synthetic: category === 'Synthetic',
     error: rec.error || (rec.result && rec.result.skippedReason) || null,
     seconds: Number(rec.seconds) || 0,
     pieces: regions.length,
@@ -90,18 +127,36 @@ function aggregate(pages) {
   };
 }
 
-/** Per category, then Real (every non-synthetic page) and Synthetic as separate groups. Never mixed. */
+/** Per category, then Real (every non-synthetic page) and Synthetic as separate groups; optional split tables when pages carry splits. */
 function groupSummary(pages) {
+  const cats = [...CATEGORIES, ...DOMAIN_CATEGORIES, 'Other'];
   const byCategory = {};
-  for (const c of [...CATEGORIES, 'Other']) {
+  for (const c of cats) {
     const list = pages.filter((p) => p.category === c);
     if (list.length) byCategory[c] = aggregate(list);
   }
-  return {
+  const out = {
     byCategory,
     real: aggregate(pages.filter((p) => !p.synthetic)),
     synthetic: aggregate(pages.filter((p) => p.synthetic)),
   };
+  if (pages.some((p) => p.split != null)) {
+    const bySplit = {};
+    for (const s of SPLITS) {
+      const list = pages.filter((p) => p.split === s);
+      if (list.length) bySplit[s] = aggregate(list);
+    }
+    const byCategorySplit = {};
+    for (const c of cats) {
+      for (const s of SPLITS) {
+        const list = pages.filter((p) => p.category === c && p.split === s);
+        if (list.length) byCategorySplit[`${c}:${s}`] = aggregate(list);
+      }
+    }
+    out.bySplit = bySplit;
+    out.byCategorySplit = byCategorySplit;
+  }
+  return out;
 }
 
 const BUCKETS = [[0, 0.2], [0.2, 0.4], [0.4, 0.6], [0.6, 0.8], [0.8, 1.0001]];
@@ -129,4 +184,20 @@ function worstLines(pages, n) {
   return all.filter((l) => l.refChars > 0).sort((a, b) => b.cer - a.cer || b.refChars - a.refChars).slice(0, n);
 }
 
-module.exports = { LOW, CATEGORIES, categoryOf, isSynthetic, scoreVariant, scorePage, aggregate, groupSummary, calibration, calibrationTables, worstLines };
+module.exports = {
+  LOW,
+  CATEGORIES,
+  DOMAIN_CATEGORIES,
+  SPLITS,
+  categoryOf,
+  resolveCategory,
+  normalizeSplit,
+  isSynthetic,
+  scoreVariant,
+  scorePage,
+  aggregate,
+  groupSummary,
+  calibration,
+  calibrationTables,
+  worstLines,
+};
