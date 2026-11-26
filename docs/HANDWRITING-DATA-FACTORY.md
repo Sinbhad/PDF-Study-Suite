@@ -8,10 +8,10 @@ The handwriting data factory (`tools/hw-factory.py`) builds, audits, evaluates, 
 | ----- | ------ | ------- | ------- |
 | 1. Pin & policy audit | `tools/hw_corpus_pins.py` | Verify URLs, hosts, licenses, language, byte sizes, SHA-256 pins, and `train`/`eval` disjointness | Exit non-zero on any policy error |
 | 2. Corpus fetch / verify | `tools/fetch-hw-corpus.py` | Fail-closed HTTPS download or offline `--verify-only` check against pinned SHA-256 and byte counts | `vendor/hw/corpus-en/` (`MANIFEST.json`, `SOURCES.md`, `TRANSCRIPTS.json`, images) |
-| 3. Training dataset export | `tools/export-hw-training.py`, `tools/export-hw-crops.js` | Deterministic line/region cropping via `hwPagePrep` + `hwUpright` and leakage audit | `vendor/hw/training-en/` (`train/`, `eval/`, `audit.json`, `audit.md`) |
+| 3. Training dataset export | `tools/export-hw-training.py`, `tools/hw_training_audit.py`, `tools/export-hw-crops.js` | Deterministic line/region cropping via `hwPagePrep` + `hwUpright` and leakage audit | `vendor/hw/training-en/` (`train/`, `eval/`, `audit.json`, `audit.md`) |
 | 4. Browser OCR evaluation | `tools/eval-handwriting.js` | Headless Edge/Chrome evaluation through the real PDF.js + Web Worker + PP-OCRv5 pipeline | `vendor/hw/eval-out/` (`<file>.json`, `summary.json`, `summary.md`) |
 | 5. Unit & contract suite | `check-contracts.js`, `sync-manifest.js --check`, `verify_suite.py`, fixtures | Verify module graph, manifest sync, and deterministic test fixtures (optional `--full-checks` runs `tools/check-all.py`) | Console summary & exit code |
-| 6. Release scorecard & gate | `tools/hw-factory.py` | Compare evaluation metrics and training audit against regression thresholds and optional baseline | `vendor/hw/factory-out/factory-scorecard.json` & `.md` |
+| 6. Release scorecard & gate | `tools/hw-factory.py`, `tools/hw_factory_report.py` | Compare evaluation metrics and training audit against regression thresholds and optional baseline | `vendor/hw/factory-out/factory-scorecard.json` & `.md` |
 
 ## 2. Corpus Policy Rules
 
