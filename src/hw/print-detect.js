@@ -69,6 +69,19 @@
    * @returns {{glyphs:number, size:number, print:boolean, kind?:string, diagram?:boolean, features?:object}}
    */
   function measure(strokes, box, gray) {
+    const hd = need('hwDetect', './handwriting-detect.js');
+    if (hd && typeof hd.classifyRegion === 'function') {
+      const cls = hd.classifyRegion(strokes, gray || null, box);
+      return {
+        glyphs: cls.glyphs,
+        size: cls.size,
+        print: cls.print,
+        kind: cls.kind,
+        diagram: cls.diagram,
+        score: cls.score,
+        features: cls.features,
+      };
+    }
     const sd = need('hwStrokeDetect', './stroke-detect.js');
     if (sd && typeof sd.classifyRegion === 'function') {
       const cls = sd.classifyRegion(strokes, gray || null, box);
@@ -100,24 +113,48 @@
     return out;
   }
 
+  /** True when a line has crisp pixel-verified typeset all-caps/print characteristics (not hand-printed). */
+  function isCrispTypesetHeader(f, bodySize, hasGray) {
+    if (!hasGray || !f.print || f.hand || !f.able.length) return false;
+    const totalGlyphs = f.able.reduce((s, m) => s + m.glyphs, 0);
+    if (totalGlyphs < 8 || (bodySize > 0 && f.size > 0.9 * bodySize)) return false;
+    return f.able.every((m) => {
+      const feat = m.features;
+      return feat &&
+        feat.baselineResidual <= 0.012 &&
+        feat.topBimodality >= 0.85 &&
+        feat.strokeWidthCV <= 0.26 &&
+        feat.ligatureRatio <= 0.05;
+    });
+  }
+
   /**
    * Indices of a letterhead run at the start of `order` (line indices): print-like lines inside the zone, with any
    * small-lettered lines among them (small print the strict test missed, say with a staple through it). The run
-   * ends at the first ordinary handwritten line and at its own last print-like line, and must hold small print.
+   * ends at the first ordinary handwritten line and at its own last print-like line. Drops when the run holds
+   * small print, OR >= 2 print-like lines (multi-line printed letterhead/footer even on faint/small handwriting),
+   * OR a single pixel-verified ultra-crisp typeset header in the outer margin. A lone hand-printed title stays.
    */
-  function runOf(order, info, inZone, bodySize) {
+  function runOf(order, info, inZone, bodySize, hasGray) {
     const run = [];
     let last = 0;
+    let printCount = 0;
     for (const i of order) {
       const f = info[i];
       if (!inZone(f)) break;
       const small = f.size > 0 && f.size <= SMALL * bodySize;
-      if (f.hand && !small) break;
-      if (f.print) last = run.push(i); else if (f.hand) run.push(i);
+      // Allow a multi-region large printed title (e.g. "ABBOTT and HOLDER" where "and" has 3 glyphs) inside a letterhead
+      const largeBanner = hasGray && f.size >= 1.8 * bodySize && f.able.length > 0 && f.able.some((m) => m.print);
+      if (f.hand && !small && !largeBanner) break;
+      if (f.print || largeBanner) { last = run.push(i); printCount++; } else if (f.hand) run.push(i);
       // boxes too small to judge (a lone mark) neither join nor end the run
     }
     run.length = last;
-    return run.some((i) => info[i].size <= SMALL * bodySize) ? run : [];
+    if (!run.length) return [];
+    if (run.some((i) => info[i].size > 0 && info[i].size <= SMALL * bodySize)) return run;
+    if (printCount >= 2) return run;
+    if (run.length === 1 && isCrispTypesetHeader(info[run[0]], bodySize, hasGray)) return run;
+    return [];
   }
 
   /**
@@ -149,7 +186,13 @@
       if (hand) handSizes.push(...able.filter((m) => !m.print).map((m) => m.size));
       return { print, hand, ms, able, size: median(able.map((m) => m.size)), y0: line.box.y, y1: line.box.y + line.box.h };
     });
-    const printed = judged >= 3 && printBoxes >= PAGE_SHARE * judged;
+    // A scanned book/printed page has print across the page body, not solely in the top/bottom letterhead zone
+    // above a handwritten body (e.g. a 5-line printed letterhead above a 5-line handwritten receipt).
+    const bodyInfo = info.filter((f) => f.y1 > ZONE * ctx.height && f.y0 < (1 - ZONE) * ctx.height);
+    const bodyPrint = bodyInfo.reduce((s, f) => s + f.able.filter((m) => m.print).length, 0);
+    const bodyHand = bodyInfo.reduce((s, f) => s + f.able.filter((m) => !m.print).length, 0);
+    const letterheadOnlyPrint = bodyHand >= 2 && bodyPrint === 0;
+    const printed = !letterheadOnlyPrint && judged >= 3 && printBoxes >= PAGE_SHARE * judged;
     const out = { lines, letterhead: [], printed };
     if (printed || !handSizes.length || !printBoxes) return out;
     const bodySize = median(handSizes);
@@ -162,8 +205,8 @@
     }
     const idx = lines.map((_, i) => i);
     const drop = new Set([
-      ...runOf(idx, info, (f) => f.y1 <= ZONE * ctx.height, bodySize),
-      ...runOf(idx.slice().reverse(), info, (f) => f.y0 >= (1 - ZONE) * ctx.height, bodySize),
+      ...runOf(idx, info, (f) => f.y1 <= ZONE * ctx.height, bodySize, !!gray),
+      ...runOf(idx.slice().reverse(), info, (f) => f.y0 >= (1 - ZONE) * ctx.height, bodySize, !!gray),
     ]);
     // Also remove isolated small printed timestamps in the outer 15% top/bottom margin even past a handwritten heading
     const partialKeep = new Map();

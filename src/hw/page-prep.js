@@ -28,8 +28,29 @@
     const rough = split.leaves(bin, Math.max(8, 1.5 * charH), { split: false });
     const lineLike = rough.filter((b) => b.w >= 2 * b.h && b.h >= 0.5 * charH).map((b) => b.h);
     const roughH = median(lineLike.length >= 3 ? lineLike : rough.map((b) => b.h)) || Math.max(8, 1.5 * charH);
+    const minLag = Math.max(8, Math.round(0.25 * charH));
+    // Cap maxLag relative to charH so macro paragraph/logo waves at 7x-10x charH never masquerade as line pitch
+    const maxLag = Math.min(Math.round(bin.h / 6), Math.max(64, Math.round(6.8 * charH)));
     const prof = split.rowProfile(bin, { x: 0, y: 0, w: bin.w, h: bin.h });
-    const found = split.linePitch(split.smooth(prof, 2), Math.max(8, Math.round(0.25 * charH)), Math.round(bin.h / 6));
+    let found = split.linePitch(split.smooth(prof, 2), minLag, maxLag);
+    // Also probe vertical strips: staggered two-column layouts or slightly tilted wide lines can smear the global profile
+    const stripPitches = [];
+    if (bin.w >= 200) {
+      for (let s = 0; s < 4; s++) {
+        const sx = Math.round((s + 0.5) * bin.w / 5);
+        const sw = Math.max(16, Math.round(bin.w / 5));
+        const sp = split.rowProfile(bin, { x: sx, y: 0, w: sw, h: bin.h });
+        const fp = split.linePitch(split.smooth(sp, 2), minLag, maxLag);
+        if (fp) stripPitches.push(fp);
+      }
+    }
+    if (stripPitches.length >= 2) {
+      const stripMed = median(stripPitches);
+      // Prefer strip median when global pitch missed or latched onto a harmonic (>1.35x strip rhythm)
+      if (!found || (found > 1.35 * stripMed && stripMed >= Math.max(10, 0.9 * charH))) found = stripMed;
+    }
+    // If global rhythm still looks like a multi-line harmonic while roughH found smaller single lines, clamp
+    if (found && roughH > 0 && roughH < 3 * charH && found > 3.8 * Math.max(charH, roughH)) found = 0;
     // the rhythm is the better measure: bands holding two touching lines (or one linked stroke) do not fool it
     const pitch = Math.max(6, found || roughH);
     return { pitch, lineH: Math.max(6, Math.min(pitch, Math.max(0.5 * pitch, roughH))) };
@@ -41,7 +62,10 @@
     const fill = fillOf(b);
     if (b.w < 0.5 * medH && b.h < 0.5 * medH) return true;
     if (b.h < 0.33 * medH || b.w < 0.25 * medH) return true; // a lone rule, dash or upright stroke
-    if (fill < SPARSE * pageFill) return true; // a few stray marks spread over a big box (thin pens are judged per page)
+    // Cap pageFill for wide line-shaped boxes so a bold printed header never rejects thin faint ballpoint/pencil lines
+    const thinLine = b.w >= 3.2 * b.h && b.ink >= 350;
+    const fillFloor = thinLine ? Math.min(0.028, SPARSE * pageFill) : SPARSE * Math.min(pageFill, 0.22);
+    if (fill < fillFloor) return true; // a few stray marks spread over a big box (thin pens are judged per page)
     return fill > 0.6 && (b.h > 1.5 * medH || b.h < 0.5 * medH);
   }
 
@@ -331,7 +355,7 @@
     const { flat, inverted } = F.flatten(lit, width, height);
     const thr = F.inkThreshold(flat, inverted);
     const weak = F.weakThreshold(flat, thr);
-    const mask = clean.inkMask(flat, width, height, thr, weak);
+    const mask = clean.inkMask(flat, width, height, thr, weak, { adaptive: true });
     const bin = Object.assign(mask.bin, { inverted });
     const { pitch, lineH: roughH } = lineMetrics(bin, mask.charH, split);
     let medH = pitch;

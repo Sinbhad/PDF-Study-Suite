@@ -41,6 +41,8 @@
   const RANGE_SHARE = 0.2;
   // ... or stand in a row this long (a scanned chapter inside a typed book)
   const RANGE_RUN = 3;
+  // Minimum raster handwriting confidence required for a surveyed mixed/image figure to auto-trigger book-mode OCR
+  const MIXED_IMAGE_MIN_CONF = 0.65;
 
   const PATH_NAMES = ['stroke', 'closeStroke', 'fill', 'eoFill', 'fillStroke', 'eoFillStroke', 'closeFillStroke', 'closeEOFillStroke'];
   const IMAGE_NAMES = [
@@ -133,31 +135,63 @@
     return count;
   }
 
+  const annotationConfidence = (strokes) => {
+    if (!(strokes >= MIN_ANNOTATION_STROKES)) return 0;
+    return Math.round(Math.min(0.98, 0.72 + Math.min(0.26, (strokes - MIN_ANNOTATION_STROKES) * 0.02)) * 1000) / 1000;
+  };
+
+  /** Runs vector handwriting stroke clustering when path geometry is available. */
+  function detectVectorHandwriting(pageObj, lines, geo) {
+    if (!geo || !geo.pathsMeasured) return null;
+    const sd = strokeDetect();
+    if (sd && typeof sd.clusterHandwritingPaths === 'function') {
+      const clustered = sd.clusterHandwritingPaths(geo.paths || [], lines, { width: pageObj.width || 0, height: pageObj.height || 0 });
+      if (clustered && clustered.triggered) {
+        const conf = Number.isFinite(clustered.confidence) ? clustered.confidence : 0.75;
+        return { boxes: clustered.readBoxes || [], confidence: conf, source: 'vector-strokes' };
+      }
+      return null;
+    }
+    if (lines.length && loosePaths(pageObj, lines, geo.paths || []) >= MIN_LOOSE_PATHS) {
+      return { boxes: [], confidence: 0.65, source: 'vector-strokes' };
+    }
+    return null;
+  }
+
   /** Why a page with typed text still has something to read: 'annotation-ink' | 'image' | 'paths' | null. */
   function mixedReason(pageObj, words, extra, opts) {
     const annot = (extra && extra.annotationInk) || null;
-    if (annot && annot.strokes >= MIN_ANNOTATION_STROKES) return { why: 'annotation-ink', boxes: annot.boxes || [] };
+    if (annot && annot.strokes >= MIN_ANNOTATION_STROKES) {
+      return {
+        why: 'annotation-ink',
+        boxes: annot.boxes || [],
+        hasHandwriting: true,
+        confidence: annotationConfidence(annot.strokes),
+        source: 'annotation-ink',
+      };
+    }
     const geo = extra && extra.geometry;
     if (!geo || !geometry()) return null;
     const lines = textLines(pageObj);
     const aspect = (pageObj && pageObj.aspectRatio) || (pageObj && pageObj.width && pageObj.height ? pageObj.width / pageObj.height : 0);
     const isSlide = Boolean((opts && opts.slides) || (extra && extra.slides) || aspect > SLIDE_MIN_ASPECT);
+    const vectorHw = detectVectorHandwriting(pageObj, lines, geo);
+    if (vectorHw) {
+      return {
+        why: 'paths',
+        boxes: vectorHw.boxes,
+        hasHandwriting: true,
+        confidence: vectorHw.confidence,
+        source: vectorHw.source,
+      };
+    }
     if (words <= MIXED_MAX_WORDS) {
       const boxes = untextedImages(pageObj, lines, geo.images || []);
-      if (boxes.length) return { why: 'image', boxes };
-    }
-    if (geo.pathsMeasured) {
-      const sd = strokeDetect();
-      if (sd && typeof sd.clusterHandwritingPaths === 'function') {
-        const clustered = sd.clusterHandwritingPaths(geo.paths || [], lines, { width: pageObj.width || 0, height: pageObj.height || 0 });
-        if (clustered && clustered.triggered) return { why: 'paths', boxes: clustered.readBoxes || [] };
-      } else if (loosePaths(pageObj, lines, geo.paths || []) >= MIN_LOOSE_PATHS) {
-        return { why: 'paths', boxes: [] };
-      }
+      if (boxes.length) return { why: 'image', boxes, hasHandwriting: false, confidence: 0, source: null };
     }
     if (isSlide && words <= SLIDE_MIXED_MAX_WORDS) {
       const slideBoxes = untextedImages(pageObj, lines, geo.images || [], SLIDE_MIXED_IMAGE_SHARE, SLIDE_IMAGE_MAX_WORDS_OVER);
-      if (slideBoxes.length) return { why: 'image', boxes: slideBoxes };
+      if (slideBoxes.length) return { why: 'image', boxes: slideBoxes, hasHandwriting: false, confidence: 0, source: null };
     }
     return null;
   }
@@ -166,26 +200,68 @@
    * extra (optional): { annotationInk: { strokes, boxes }, geometry: { images, paths, pathsMeasured }, slides?: boolean } from
    * ink-geometry.js. Without it only the operator counts decide, as before.
    * -> { needsRecognition, reason: 'has-text' | 'blank' | 'no-text' | 'mixed', mixed?, readBoxes?,
-   *      pathOps, imageOps, annotationStrokes }
+   *      pathOps, imageOps, annotationStrokes,
+   *      hasHandwriting, handwritingConfidence, handwritingSource, handwritingBoxes }
    */
   function assess(pageObj, stats, extra, opts) {
     const pathOps = (stats && stats.pathOps) || 0;
     const imageOps = (stats && stats.imageOps) || 0;
     const visibleTextOps = (stats && stats.visibleTextOps) || 0;
-    const annotationStrokes = (extra && extra.annotationInk && extra.annotationInk.strokes) || 0;
+    const annot = (extra && extra.annotationInk) || null;
+    const annotationStrokes = (annot && annot.strokes) || 0;
     const words = textLines(pageObj).reduce((sum, l) => sum + (l.wordCount || 0), 0);
     const unreadableText = Boolean(pageObj && pageObj.unreadableText) || visibleTextOps >= MIN_UNREADABLE_TEXT_OPS;
-    const hasInk = pathOps >= MIN_PATH_OPS || imageOps >= MIN_IMAGE_OPS || annotationStrokes >= MIN_ANNOTATION_STROKES || unreadableText;
-    const out = { needsRecognition: false, reason: 'has-text', pathOps, imageOps, annotationStrokes };
+    const out = {
+      needsRecognition: false,
+      reason: 'has-text',
+      pathOps,
+      imageOps,
+      annotationStrokes,
+      hasHandwriting: false,
+      handwritingConfidence: 0,
+      handwritingSource: null,
+      handwritingBoxes: [],
+    };
     if (words < MIN_WORDS) {
+      let hwSource = null;
+      let hwConf = 0;
+      let hwBoxes = [];
+      if (annotationStrokes >= MIN_ANNOTATION_STROKES) {
+        hwSource = 'annotation-ink';
+        hwConf = annotationConfidence(annotationStrokes);
+        hwBoxes = (annot && annot.boxes) || [];
+      } else {
+        const vectorHw = detectVectorHandwriting(pageObj, [], extra && extra.geometry);
+        if (vectorHw) {
+          hwSource = vectorHw.source;
+          hwConf = vectorHw.confidence;
+          hwBoxes = vectorHw.boxes;
+        }
+      }
+      const hasInk = pathOps >= MIN_PATH_OPS || imageOps >= MIN_IMAGE_OPS || annotationStrokes >= MIN_ANNOTATION_STROKES || unreadableText || Boolean(hwSource);
       out.reason = hasInk ? 'no-text' : 'blank';
       out.needsRecognition = hasInk;
       if (hasInk && unreadableText) out.unreadableText = true;
+      if (hwSource) {
+        out.hasHandwriting = true;
+        out.handwritingConfidence = hwConf;
+        out.handwritingSource = hwSource;
+        out.handwritingBoxes = hwBoxes;
+      }
       return out;
     }
     const mixed = mixedReason(pageObj, words, extra, opts);
     if (mixed) {
-      Object.assign(out, { needsRecognition: true, reason: 'mixed', mixed: mixed.why, readBoxes: mixed.boxes });
+      Object.assign(out, {
+        needsRecognition: true,
+        reason: 'mixed',
+        mixed: mixed.why,
+        readBoxes: mixed.boxes,
+        hasHandwriting: Boolean(mixed.hasHandwriting),
+        handwritingConfidence: mixed.confidence || 0,
+        handwritingSource: mixed.source || null,
+        handwritingBoxes: mixed.hasHandwriting ? (mixed.boxes || []) : [],
+      });
     }
     return out;
   }
@@ -226,10 +302,11 @@
    * Chooses the pages of the selected range to read, from the pages of that range only (never from the rest
    * of the document), and marks the others ink.passedOver so pagesNeeding() leaves them alone.
    *   - opts.force: every unread candidate.
-   *   - Annotation ink is handwriting on the page: always read.
+   *   - Detected handwriting (annotation-ink, vector paths, or ink.hasHandwriting === true): always read,
+   *     including in book mode.
    *   - opts.slides (slide deck): every candidate, so one picture-only slide in a typed deck is read.
    *   - Book: text-less pages only when they are RANGE_SHARE of the range or RANGE_RUN in a row; a lone
-   *     full-page figure in a typed chapter and pictures beside typed text never start the reader.
+   *     full-page figure in a typed chapter and untagged mixed/image figures never start the reader.
    * -> sorted page numbers
    */
   function selectForReading(parsedPdf, startPage, endPage, opts) {
@@ -243,7 +320,14 @@
     const chosen = [];
     for (const p of candidates) {
       const mixed = p.ink.reason === 'mixed';
-      const take = Boolean(o.force || o.slides || p.ink.mixed === 'annotation-ink' || (!mixed && bookReads));
+      const mixedImageHw = p.ink.mixed === 'image' && p.ink.hasHandwriting === true && (
+        !p.ink.hwSurveyed || (
+          (p.ink.handwritingConfidence || 0) >= MIXED_IMAGE_MIN_CONF &&
+          Array.isArray(p.ink.handwritingBoxes) && p.ink.handwritingBoxes.length > 0
+        )
+      );
+      const hasHw = p.ink.mixed === 'annotation-ink' || p.ink.mixed === 'paths' || mixedImageHw || (!mixed && p.ink.hasHandwriting === true);
+      const take = Boolean(o.force || o.slides || hasHw || (!mixed && bookReads));
       p.ink.passedOver = !take;
       if (take) chosen.push(p.pageNumber);
     }
@@ -264,7 +348,7 @@
     opStats, assess, pagesNeeding, selectForReading, summarise, loadedPages,
     MIN_WORDS, MIN_PATH_OPS, MIN_IMAGE_OPS, MIN_ANNOTATION_STROKES, MIXED_MAX_WORDS, MIXED_IMAGE_SHARE, MIN_LOOSE_PATHS,
     SLIDE_MIXED_MAX_WORDS, SLIDE_MIXED_IMAGE_SHARE, SLIDE_IMAGE_MAX_WORDS_OVER, SLIDE_MIN_ASPECT,
-    RANGE_SHARE, RANGE_RUN,
+    RANGE_SHARE, RANGE_RUN, MIXED_IMAGE_MIN_CONF,
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = PDFStudy.inkDetect;

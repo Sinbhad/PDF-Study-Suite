@@ -94,19 +94,103 @@
   }
 
   /**
+   * Per-band adaptive strong/weak thresholds for mixed-contrast pages (e.g. a jet-black printed letterhead
+   * or dark fountain-pen header above faint pencil/ballpoint lines). Only lifts bands where global `thr`
+   * finds almost no ink yet crisp local strokes clearly stand out against white paper.
+   */
+  function bandThresholds(flat, w, h, thr, weak) {
+    const det = need('hwDetect', './handwriting-detect.js');
+    if (det && typeof det.bandThresholds === 'function') return det.bandThresholds(flat, w, h, thr, weak);
+    const bands = Math.max(1, Math.min(16, Math.round(h / 96)));
+    const bandH = Math.ceil(h / bands);
+    const bandThr = new Uint8Array(bands).fill(thr);
+    const bandWeak = new Uint8Array(bands).fill(Math.max(thr, weak || thr));
+    const x0 = Math.round(w * 0.06);
+    const x1 = Math.max(x0 + 1, Math.round(w * 0.94));
+    const bw = x1 - x0;
+    const hist = new Uint32Array(256);
+    for (let b = 0; b < bands; b++) {
+      const y0 = b * bandH;
+      const y1 = Math.min(h, y0 + bandH);
+      const area = (y1 - y0) * bw;
+      if (area < 400) continue;
+      hist.fill(0);
+      let strongCnt = 0;
+      let faintCnt = 0;
+      let minV = 255;
+      for (let y = y0; y < y1; y++) {
+        const o = y * w;
+        for (let x = x0; x < x1; x++) {
+          const v = flat[o + x];
+          hist[v]++;
+          if (v < minV) minV = v;
+          if (v <= thr) strongCnt++;
+          if (v <= 236) faintCnt++;
+        }
+      }
+      if (strongCnt / area >= 0.004 || faintCnt / area < 0.0012 || faintCnt / area > 0.22 || minV > 224) continue;
+      let sharp = 0;
+      for (let y = y0 + 1; y < y1 - 1; y += 2) {
+        const o = y * w;
+        for (let x = x0 + 1; x < x1 - 1; x += 2) {
+          const v = flat[o + x];
+          if (v > 234) continue;
+          const nbMax = Math.max(flat[o + x - 1], flat[o + x + 1], flat[o + x - w], flat[o + x + w]);
+          if (nbMax - v >= 16) sharp++;
+        }
+      }
+      if (sharp < Math.max(12, faintCnt * 0.015)) continue;
+      let pCore = 0;
+      for (let acc = 0, want = Math.max(12, area * 0.003); pCore < 236 && (acc += hist[pCore]) < want;) pCore++;
+      const lThr = Math.max(thr, Math.min(228, Math.max(minV + 18, pCore + 12)));
+      bandThr[b] = lThr;
+      bandWeak[b] = Math.min(238, Math.max(weak || thr, lThr + 12));
+    }
+    return { bandThr, bandWeak, bandH, bands };
+  }
+
+  /**
    * Clean ink mask of a flattened page.
+   * @param {{adaptive?:boolean}} [opts] when `adaptive` is true, rescues faint-ink bands on mixed-contrast pages
    * @returns {{bin:{data,w,h}, label:Int32Array, comps:object[], charH:number}} bin holds kept components only
    */
-  function inkMask(flat, w, h, thr, weak) {
+  function inkMask(flat, w, h, thr, weak, opts) {
     const scale = Math.max(0.3, w / 1650);
-    const bin = threshold(flat, w, h, Math.max(thr, weak || thr));
+    const adaptive = !!(opts && opts.adaptive && h >= 192 && w >= 128);
+    let bin;
+    let bandsInfo = null;
+    if (adaptive) {
+      bandsInfo = bandThresholds(flat, w, h, thr, weak || thr);
+      const data = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const b = Math.min(bandsInfo.bands - 1, Math.floor(y / bandsInfo.bandH));
+        const bw = bandsInfo.bandWeak[b];
+        const o = y * w;
+        for (let x = 0; x < w; x++) if (flat[o + x] <= bw) data[o + x] = 1;
+      }
+      bin = { data, w, h };
+    } else {
+      bin = threshold(flat, w, h, Math.max(thr, weak || thr));
+    }
     const rules = need('hwRuleStrip', './rule-strip.js');
     rules.stripDenseBands(bin);
     rules.stripRules(bin, scale);
     const { label: lab, comps } = label(bin);
     // hysteresis: a component needs a few pixels at the strong threshold, otherwise it is paper texture or a faint rule
     const strong = new Int32Array(comps.length);
-    for (let i = 0; i < lab.length; i++) if (lab[i] && flat[i] <= thr) strong[lab[i] - 1]++;
+    if (bandsInfo) {
+      for (let y = 0; y < h; y++) {
+        const b = Math.min(bandsInfo.bands - 1, Math.floor(y / bandsInfo.bandH));
+        const bt = bandsInfo.bandThr[b];
+        const o = y * w;
+        for (let x = 0; x < w; x++) {
+          const id = lab[o + x];
+          if (id && flat[o + x] <= bt) strong[id - 1]++;
+        }
+      }
+    } else {
+      for (let i = 0; i < lab.length; i++) if (lab[i] && flat[i] <= thr) strong[lab[i] - 1]++;
+    }
     comps.forEach((c, k) => { if (strong[k] < 3) c.keep = false; });
     const charH = judge(comps, w, h, scale);
     for (let i = 0; i < lab.length; i++) if (lab[i] && !comps[lab[i] - 1].keep) bin.data[i] = 0;

@@ -37,19 +37,20 @@
   }
 
   function summarise(parsedPdf) {
-    const out = { pages: 0, known: 0, typed: 0, needsReading: 0, mixed: 0, empty: 0, decorative: 0 };
+    const out = { pages: 0, known: 0, typed: 0, needsReading: 0, mixed: 0, empty: 0, decorative: 0, handwriting: 0 };
     if (!parsedPdf) return out;
     const seen = new Set();
-    const add = (pageNumber, cls) => {
+    const add = (pageNumber, cls, hasHandwriting) => {
       if (seen.has(pageNumber) || !CLASSES.includes(cls)) return;
       seen.add(pageNumber);
       out[cls] += 1;
+      if (hasHandwriting) out.handwriting += 1;
     };
     for (const p of inkDetect().loadedPages(parsedPdf)) {
-      if (p) add(p.pageNumber, classOf(p));
+      if (p) add(p.pageNumber, classOf(p), Boolean(p.ink && p.ink.hasHandwriting));
     }
     const survey = parsedPdf.inkSurvey;
-    if (survey && typeof survey.forEach === 'function') survey.forEach((cls, pageNumber) => add(pageNumber, cls));
+    if (survey && typeof survey.forEach === 'function') survey.forEach((cls, pageNumber) => add(pageNumber, cls, false));
     out.known = seen.size;
     out.pages = parsedPdf.numPages || out.known;
     return out;

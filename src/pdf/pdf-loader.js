@@ -86,8 +86,14 @@
       const ink = mod('inkDetect', './ink-detect.js');
       if (ink) {
         const nonMarginWords = lines.reduce((sum, l) => sum + (l.isMargin ? 0 : l.wordCount), 0);
-        if (isFastLane && nonMarginWords <= ink.MIXED_MAX_WORDS) {
-          // maxImageSize: 1 strips image ops from opList; re-assess ink on fullPdfDoc when low typed text can be mixed/image or no-text
+        const isLandscapeSlide = pageObj.aspectRatio > (ink.SLIDE_MIN_ASPECT || 1.15);
+        const needFullSlideImages = isFastLane
+          && isLandscapeSlide
+          && nonMarginWords <= (ink.SLIDE_MIXED_MAX_WORDS || 100)
+          && hasStrippedImageTransform(opList, lib.OPS, viewport);
+        if (isFastLane && (nonMarginWords <= ink.MIXED_MAX_WORDS || needFullSlideImages)) {
+          // maxImageSize: 1 strips image ops from opList; re-assess ink on fullPdfDoc when low typed text
+          // or a landscape slide with a large image placement transform can be mixed/image or no-text
           pageObj.ink = await reassessInkOnFullDoc(fullPdfDoc, pageNum, pageObj, viewport, null, opList, ink, lib.OPS);
         } else {
           const evidence = await inkEvidence(page, opList, viewport);
@@ -101,6 +107,46 @@
     } finally {
       if (page && page.cleanup) page.cleanup();
     }
+  }
+
+  /**
+   * Detects whether a fast-lane (maxImageSize: 1) operator list contains a large-scale unit-square transform
+   * typical of a stripped image XObject (which scales [0,1]^2 up to >= 8% of the slide area).
+   */
+  function hasStrippedImageTransform(opList, OPS, viewport) {
+    if (!opList || !Array.isArray(opList.fnArray) || !OPS || !viewport) return false;
+    const pageArea = Math.max(1, (viewport.width || 0) * (viewport.height || 0));
+    const minArea = 0.08 * pageArea;
+    const mul = (a, b) => [
+      a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5],
+    ];
+    const fns = opList.fnArray;
+    const args = opList.argsArray || [];
+    const stack = [];
+    let ctm = [1, 0, 0, 1, 0, 0];
+    for (let i = 0; i < fns.length; i++) {
+      const fn = fns[i];
+      const a = args[i] || [];
+      if (typeof OPS.save === 'number' && fn === OPS.save) {
+        stack.push(ctm);
+      } else if (typeof OPS.restore === 'number' && fn === OPS.restore) {
+        if (stack.length) ctm = stack.pop();
+      } else if (typeof OPS.paintFormXObjectBegin === 'number' && fn === OPS.paintFormXObjectBegin) {
+        stack.push(ctm);
+        if (Array.isArray(a[0]) && a[0].length >= 6) ctm = mul(ctm, a[0]);
+      } else if (typeof OPS.paintFormXObjectEnd === 'number' && fn === OPS.paintFormXObjectEnd) {
+        if (stack.length) ctm = stack.pop();
+      } else if (typeof OPS.transform === 'number' && fn === OPS.transform) {
+        if (a.length >= 6) {
+          ctm = mul(ctm, a);
+          const det = Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]);
+          if (det >= minArea) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Re-assesses page ink using the full-image pdfDoc so imageOps and untexturedImages match non-fast parsing. */

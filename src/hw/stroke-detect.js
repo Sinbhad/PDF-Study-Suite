@@ -14,12 +14,34 @@
 
   const MIN_STROKE_PT = 1.5;
   const MAX_PAGE_SHARE = 0.22;
+  const MAX_CURSIVE_WIDTH_SHARE = 0.75;
+  const MAX_CURSIVE_HEIGHT_SHARE = 0.12;
   const MAX_ASPECT = 18;
+  const MAX_CURSIVE_ASPECT = 45;
   const MIN_CLUSTERED_STROKES = 18;
   const MIN_CLUSTER_SIZE = 4;
+  const MIN_CURSIVE_COMPLEXITY = 36;
+  const MIN_CURSIVE_SINUOSITY = 1.08;
+  const MAX_PEN_LINE_WIDTH = 18;
+  const HIGHLIGHTER_MIN_WIDTH = 7.5;
 
   const MIN_PRINT_GLYPHS = 4;
   const WIDE_LIGATURE = 2.4;
+
+  const hasPathMeta = (p) => Boolean(
+    p && typeof p.stroked === 'boolean' && (
+      (p.subpaths || 0) > 0 || (p.segments || 0) > 0 || (p.curves || 0) > 0 || p.isRect === true
+    )
+  );
+
+  const pathComplexity = (p) => (p.segments || 0) + 2 * (p.curves || 0);
+
+  const pathSinuosity = (p) => {
+    const arc = Number(p.arcLen) || 0;
+    const chord = Number(p.chordLen) || 0;
+    if (!(arc > 0)) return 0;
+    return chord > 1e-4 ? arc / chord : 2.5;
+  };
 
   const median = (arr) => {
     if (!arr.length) return 0;
@@ -59,6 +81,41 @@
 
   function boxesOverlap(a, b) {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function overlapArea(a, b) {
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  /** True when a rich stroke sits on top of a typed text line (underline/bullet/decoration), not merely grazing its margin pad. */
+  function strokeOnTypedLine(p, lp) {
+    const pad = Number(p.lineWidth) >= HIGHLIGHTER_MIN_WIDTH ? p.lineWidth / 2 : 0;
+    const box = pad > 0
+      ? { x: p.x - pad, y: p.y - pad, w: p.w + 2 * pad, h: p.h + 2 * pad }
+      : p;
+    if (!boxesOverlap(box, lp)) return false;
+    const area = overlapArea(box, lp);
+    const pArea = Math.max(1e-4, box.w * box.h);
+    if (area / pArea >= 0.35) return true;
+    const cy = box.y + box.h / 2;
+    return cy >= lp.y && cy <= lp.y + lp.h;
+  }
+
+  /**
+   * True for thick flat highlighter ribbons/swipes (lineWidth >= 7.5pt whose transverse centerline
+   * excursion is too shallow relative to nib width to form legible handwritten letters).
+   * Preserves thick-marker handwriting where letter height >= ~2.8-3x lineWidth.
+   */
+  function isHighlighterRibbon(p, sinu) {
+    const lw = Number(p.lineWidth) || 0;
+    if (!(lw >= HIGHLIGHTER_MIN_WIDTH)) return false;
+    const minSide = Math.min(p.w, p.h);
+    const maxSide = Math.max(p.w, p.h);
+    if (minSide < 2.2 * lw) return true;
+    if (maxSide >= 6 * Math.max(1, minSide) && (minSide < 2.8 * lw || sinu < 1.35)) return true;
+    return false;
   }
 
   /** Smallest positive lattice step in a sorted coordinate list when points sit on a regular grid. */
@@ -174,15 +231,115 @@
     return drop.some(Boolean) ? strokes.filter((_, i) => !drop[i]) : strokes;
   }
 
+  /** Evaluate one spatial stroke cluster, separating stylus handwriting from vector diagrams. */
+  function evaluateCluster(grp, minPage) {
+    if (grp.length < 2) return null;
+    const richStrokes = grp.filter((s) => s.rich);
+    if (!richStrokes.length) {
+      if (grp.length < MIN_CLUSTER_SIZE) return null;
+      // Legacy box-only paths (no sub-op metadata): keep safe conservative diagram filters
+      const maxDimMed = median(grp.map((s) => Math.max(s.w, s.h)));
+      const areaMed = median(grp.map((s) => s.w * s.h));
+      if (grp.length < 80 && maxDimMed > 0.065 * minPage && areaMed > 600) return null;
+      const li = latticeInfo(grp);
+      if (li.uniform && li.regular) {
+        const touching = Math.abs(li.dx - li.mw) <= 1.5 && Math.abs(li.dy - li.mh) <= 1.5;
+        const largeBoxes = li.mw >= 20 && li.mh >= 14 && grp.length < 150;
+        if (touching || largeBoxes) return null;
+      }
+      return { rich: false, cursiveTriggered: false, complexity: 0, sinuosity: 0, confidence: 0 };
+    }
+
+    const openStroked = richStrokes.filter((s) => s.stroked && !s.filled && !s.closed);
+    const openShare = openStroked.length / grp.length;
+    if (openShare < 0.6) return null;
+
+    let totalSegs = 0;
+    let totalCurves = 0;
+    let totalOrtho = 0;
+    let totalArc = 0;
+    let totalChord = 0;
+    let roundCapCount = 0;
+    const turnVars = [];
+    for (let i = 0; i < richStrokes.length; i++) {
+      const s = richStrokes[i];
+      totalSegs += s.segments;
+      totalCurves += s.curves;
+      totalOrtho += s.orthoSegs;
+      totalArc += s.arcLen;
+      totalChord += s.chordLen;
+      if (s.roundCap) roundCapCount += 1;
+      if (s.turnVar > 0) turnVars.push(s.turnVar);
+    }
+    const totalComplexity = totalSegs + 2 * totalCurves;
+    const sinuosity = totalChord > 1e-4 ? totalArc / totalChord : (totalArc > 0 ? 2.5 : 0);
+    const orthoRatio = totalSegs > 0 ? totalOrtho / totalSegs : 0;
+    const meanTurnVar = meanOf(turnVars);
+    const roundCapShare = roundCapCount / richStrokes.length;
+
+    // 2-3 stroke clusters are accepted only when every stroke is open and the cluster is clearly rich continuous cursive/derivation
+    if (grp.length < MIN_CLUSTER_SIZE) {
+      if (openShare < 1 || totalComplexity < MIN_CURSIVE_COMPLEXITY || sinuosity <= MIN_CURSIVE_SINUOSITY) return null;
+      if (totalArc < 120) return null;
+      if (totalCurves < 6 && !(meanTurnVar > 0.02 && meanTurnVar < 3.5)) return null;
+    }
+
+    const hs = grp.map((s) => s.h);
+    const medH = median(hs);
+    const hMean = meanOf(hs);
+    const hCV = hMean > 0 ? stdOf(hs, hMean) / hMean : 1;
+    const minDimMed = median(grp.map((s) => Math.min(s.w, s.h)));
+    const richCursive = totalComplexity >= MIN_CURSIVE_COMPLEXITY && sinuosity > MIN_CURSIVE_SINUOSITY;
+    const maxMedH = (richCursive ? MAX_PAGE_SHARE : MAX_CURSIVE_HEIGHT_SHARE) * minPage;
+    if (medH < 2.5 || medH > maxMedH) return null;
+    if (grp.length < 80 && minDimMed > 0.055 * minPage && (!richCursive || totalComplexity / grp.length < 10)) return null;
+    const maxHCV = totalCurves >= 6 ? 1.35 : 0.95;
+    if (hCV > maxHCV) return null;
+
+    const li = latticeInfo(grp);
+    if (li.uniform && li.regular) {
+      const touching = Math.abs(li.dx - li.mw) <= 1.5 && Math.abs(li.dy - li.mh) <= 1.5;
+      const largeBoxes = li.mw >= 20 && li.mh >= 14 && grp.length < 150;
+      if (touching || largeBoxes) return null;
+    }
+    // Identical polyline icons/resistors/markers have uniform boxes and identical segment counts
+    if (li.uniform && totalCurves === 0 && grp.length < 30) {
+      const comps = richStrokes.map(pathComplexity);
+      if (stdOf(comps) <= 0.5) return null;
+    }
+    // Orthogonal wireframes (circuits, CAD, flowcharts, tables)
+    if (totalCurves === 0 && orthoRatio >= 0.72) return null;
+    const denseShortStrokes = grp.length >= 150 && orthoRatio < 0.5 && medH <= 25;
+    if (!denseShortStrokes) {
+      if (sinuosity <= 1.03 && totalCurves < 6) return null;
+      if (totalCurves === 0 && meanTurnVar <= 0.01) return null;
+    }
+
+    const cursiveTriggered = totalComplexity >= MIN_CURSIVE_COMPLEXITY
+      && sinuosity > MIN_CURSIVE_SINUOSITY
+      && (totalCurves >= 3 || meanTurnVar > 0.015);
+
+    const compNorm = Math.min(1, totalComplexity / 80);
+    const sinuNorm = Math.min(1, Math.max(0, (sinuosity - 1) / 0.6));
+    const turnBonus = Math.min(1, meanTurnVar / 0.25);
+    const confidence = Math.round(
+      Math.max(0.55, Math.min(0.98, 0.55 + 0.14 * compNorm + 0.12 * sinuNorm + 0.08 * openShare + 0.05 * turnBonus + 0.04 * roundCapShare)) * 1000
+    ) / 1000;
+
+    return { rich: true, cursiveTriggered, complexity: totalComplexity, sinuosity, confidence };
+  }
+
   /**
-   * Pure geometric analyzer on PDF vector path bounds (ink-geometry.js).
-   * @param {{x:number,y:number,w:number,h:number}[]} paths
+   * Pure geometric analyzer on PDF vector paths (ink-geometry.js).
+   * Supports both rich sub-command path descriptors (open stroked cursive/stylus notes vs vector diagrams)
+   * and legacy {x, y, w, h} bounds (safe >= 18 clustered strokes threshold).
+   * @param {object[]} paths
    * @param {object[]} lines typed page lines (line-builder.js or {x,y,w,h})
    * @param {{width?:number,height?:number,w?:number,h?:number}} pageSize
-   * @returns {{triggered:boolean, strokeCount:number, clusteredCount:number, readBoxes:object[], clusters:object[]}}
+   * @returns {{triggered:boolean, confidence:number, strokeCount:number, clusteredCount:number, readBoxes:object[], clusters:object[]}}
    */
   function clusterHandwritingPaths(paths, lines, pageSize) {
-    const empty = { triggered: false, strokeCount: 0, clusteredCount: 0, readBoxes: [], clusters: [] };
+    const empty = { triggered: false, confidence: 0, strokeCount: 0, clusteredCount: 0, readBoxes: [], clusters: [] };
     if (!Array.isArray(paths) || !paths.length || !pageSize) return empty;
     const pageW = Number(pageSize.width || pageSize.w) || 0;
     const pageH = Number(pageSize.height || pageSize.h) || 0;
@@ -203,18 +360,84 @@
       const p = paths[i];
       if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.w) || !Number.isFinite(p.h)) continue;
       if (p.w < MIN_STROKE_PT || p.h < MIN_STROKE_PT) continue;
-      if (p.w > maxStroke || p.h > maxStroke) continue;
-      const aspect = p.w / p.h;
-      if (aspect > MAX_ASPECT || aspect < 1 / MAX_ASPECT) continue;
-      if (linePads.some((lp) => boxesOverlap(p, lp))) continue;
-      candidates.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+
+      const rich = hasPathMeta(p);
+      if (rich) {
+        if (p.filled && !p.stroked) continue;
+        if (p.dashed || p.isRect) continue;
+        if (Number.isFinite(p.lineWidth) && p.lineWidth > MAX_PEN_LINE_WIDTH) continue;
+
+        const segs = Number(p.segments) || 0;
+        const curves = Number(p.curves) || 0;
+        const orthoSegs = Number(p.orthoSegs) || 0;
+        const arc = Number(p.arcLen) || 0;
+        const chord = Number(p.chordLen) || 0;
+        const turnVar = Number(p.turnVar) || 0;
+
+        // Straight rules, axis ticks, cross markers, long connectors, and hatched lines
+        if (segs <= 2 && curves === 0 && arc > 0 && chord > 0.98 * arc
+          && (orthoSegs === segs || Math.max(p.w, p.h) > 25)) continue;
+        // Purely orthogonal Manhattan polylines (circuit wires, flowchart connectors, table/CAD edges)
+        if (curves === 0 && (Math.max(p.w, p.h) > 20 || segs >= 5)
+          && ((segs >= 3 && orthoSegs === segs) || (segs >= 4 && orthoSegs / segs >= 0.85))) continue;
+        // Long simple piecewise-linear connectors / circuit wires / chart axes
+        if (curves === 0 && segs <= 4 && Math.max(p.w, p.h) > 0.08 * minPage) continue;
+        // Closed polygons/circles rejected unless tiny organic handwritten loop like 'o'
+        if (p.closed) {
+          const tinyLoop = !p.filled
+            && p.w <= 0.045 * minPage && p.h <= 0.045 * minPage && p.w * p.h <= 600
+            && (curves >= 1 || (segs >= 6 && turnVar > 0.02));
+          if (!tinyLoop) continue;
+        }
+
+        const aspect = p.w / p.h;
+        const comp = pathComplexity(p);
+        const sinu = pathSinuosity(p);
+        if (isHighlighterRibbon(p, sinu)) continue;
+        const wideCursive = p.stroked && !p.filled && !p.closed && !p.isRect && !p.dashed
+          && p.w <= MAX_CURSIVE_WIDTH_SHARE * pageW
+          && p.h >= 3.5 && p.h <= maxStroke
+          && aspect <= MAX_CURSIVE_ASPECT
+          && comp >= 8 && sinu > MIN_CURSIVE_SINUOSITY && arc > 1.05 * Math.max(p.w, p.h)
+          && (turnVar > 0.015 || curves >= 3);
+        if (p.h > maxStroke || (p.w > maxStroke && !wideCursive)) continue;
+        if (!wideCursive && (aspect > MAX_ASPECT || aspect < 1 / MAX_ASPECT)) continue;
+        if (linePads.some((lp) => strokeOnTypedLine(p, lp))) continue;
+
+        candidates.push({
+          x: p.x,
+          y: p.y,
+          w: p.w,
+          h: p.h,
+          rich: true,
+          stroked: p.stroked,
+          filled: Boolean(p.filled),
+          closed: Boolean(p.closed),
+          segments: segs,
+          curves,
+          orthoSegs: Number(p.orthoSegs) || 0,
+          arcLen: arc,
+          chordLen: chord,
+          turnVar,
+          roundCap: Boolean(p.roundCap),
+        });
+      } else {
+        if (p.w > maxStroke || p.h > maxStroke) continue;
+        const aspect = p.w / p.h;
+        if (aspect > MAX_ASPECT || aspect < 1 / MAX_ASPECT) continue;
+        if (linePads.some((lp) => boxesOverlap(p, lp))) continue;
+        candidates.push({ x: p.x, y: p.y, w: p.w, h: p.h, rich: false });
+      }
     }
 
     const filtered = filterTemplates(candidates, pageW, pageH);
     if (!filtered.length) return empty;
 
-    const gapX = Math.max(14, Math.min(24, 0.032 * minPage));
-    const gapY = Math.max(12, Math.min(20, 0.025 * minPage));
+    const legacyGapX = Math.max(16, Math.min(28, 0.036 * minPage));
+    const legacyGapY = Math.max(14, Math.min(22, 0.028 * minPage));
+    const richGapX = Math.max(22, Math.min(36, 0.058 * minPage));
+    const richGapY = Math.max(22, Math.min(36, 0.058 * minPage));
+    const maxGapX = Math.max(legacyGapX, richGapX);
     const n = filtered.length;
     const parent = new Int32Array(n);
     for (let i = 0; i < n; i++) parent[i] = i;
@@ -238,9 +461,14 @@
       const aBot = a.s.y + a.s.h;
       for (let j = i + 1; j < n; j++) {
         const b = byX[j];
-        if (b.s.x - aRight > gapX) break;
+        const hGap = b.s.x - aRight;
+        if (hGap > maxGapX) break;
+        const bothRich = a.s.rich && b.s.rich;
+        const gx = bothRich ? richGapX : legacyGapX;
+        const gy = bothRich ? richGapY : legacyGapY;
+        if (hGap > gx) continue;
         const vGap = Math.max(a.s.y - (b.s.y + b.s.h), b.s.y - aBot);
-        if (vGap <= gapY) unite(a.idx, b.idx);
+        if (vGap <= gy) unite(a.idx, b.idx);
       }
     }
 
@@ -253,18 +481,11 @@
 
     const clusters = [];
     let clusteredCount = 0;
+    let cursiveTriggered = false;
+    let bestConfidence = 0;
     for (const grp of groups.values()) {
-      if (grp.length < MIN_CLUSTER_SIZE) continue;
-      // Reject sparse/large geometric diagram clusters or local regular diagram grids
-      const maxDimMed = median(grp.map((s) => Math.max(s.w, s.h)));
-      const areaMed = median(grp.map((s) => s.w * s.h));
-      if (grp.length < 80 && maxDimMed > 0.065 * minPage && areaMed > 600) continue;
-      const li = latticeInfo(grp);
-      if (li.uniform && li.regular) {
-        const touching = Math.abs(li.dx - li.mw) <= 1.5 && Math.abs(li.dy - li.mh) <= 1.5;
-        const largeBoxes = li.mw >= 20 && li.mh >= 14 && grp.length < 150;
-        if (touching || largeBoxes) continue;
-      }
+      const ev = evaluateCluster(grp, minPage);
+      if (!ev) continue;
       let x0 = Infinity;
       let y0 = Infinity;
       let x1 = -Infinity;
@@ -275,14 +496,30 @@
         if (s.x + s.w > x1) x1 = s.x + s.w;
         if (s.y + s.h > y1) y1 = s.y + s.h;
       }
-      clusters.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, count: grp.length });
+      const cl = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, count: grp.length };
+      if (ev.rich) {
+        cl.complexity = ev.complexity;
+        cl.sinuosity = Math.round(ev.sinuosity * 1000) / 1000;
+        cl.confidence = ev.confidence;
+        if (ev.cursiveTriggered) cursiveTriggered = true;
+        if (ev.confidence > bestConfidence) bestConfidence = ev.confidence;
+      }
+      clusters.push(cl);
       clusteredCount += grp.length;
     }
 
     clusters.sort((a, b) => a.y - b.y || a.x - b.x);
+    const triggered = cursiveTriggered || clusteredCount >= MIN_CLUSTERED_STROKES;
+    let confidence = 0;
+    if (triggered) {
+      confidence = bestConfidence > 0
+        ? bestConfidence
+        : Math.round(Math.min(0.85, 0.55 + 0.3 * Math.min(1, (clusteredCount - MIN_CLUSTERED_STROKES) / 80)) * 1000) / 1000;
+    }
     const readBoxes = clusters.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h }));
     return {
-      triggered: clusteredCount >= MIN_CLUSTERED_STROKES,
+      triggered,
+      confidence,
       strokeCount: filtered.length,
       clusteredCount,
       readBoxes,
