@@ -18,9 +18,10 @@
   function pagerHtml(st) {
     const win = currentWindow(st);
     if (!win) return '';
+    const esc = PDFStudy.studyViews.escapeHtml;
     const button = (dir, label) => `<button class="btn btn-secondary btn-sm" type="button" data-scope-shift="${dir}">${label}</button>`;
     return `<div class="scope-pager" role="group" aria-label="Pages of this selection">
-        <span class="scope-pager-text nums">${PDFStudy.scopePager.describe(win)}</span>
+        <span class="scope-pager-text nums">${esc(PDFStudy.scopePager.describe(win))}</span>
         ${win.prev ? button('prev', `Previous ${pages(win.prev)}`) : ''}
         ${win.next ? button('next', `Next ${pages(win.next)}`) : ''}
       </div>`;

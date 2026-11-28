@@ -12,7 +12,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
   /** Inline rich HTML ('' for empty/garbage text). */
   const rich = (text) => RB().inline(text);
@@ -39,7 +40,7 @@
     if (deck && !label) return `<button class="page-jump" type="button" data-jump-page="${n}">Slide&nbsp;${n}</button>`;
     const shown = printedPage(n);
     const hint = shown ? ` title="PDF page ${n}" aria-label="${escapeHtml(`${label || 'View'} p. ${shown} (PDF page ${n})`)}"` : '';
-    return `<button class="page-jump" type="button" data-jump-page="${n}"${hint}>${label || 'View'} p.&nbsp;${escapeHtml(shown || String(n))}</button>`;
+    return `<button class="page-jump" type="button" data-jump-page="${n}"${hint}>${escapeHtml(label || 'View')} p.&nbsp;${escapeHtml(shown || String(n))}</button>`;
   }
 
   /** The number printed on PDF page n ("146"), or '' when it is unknown or the same (printed-pages.js). */
@@ -84,7 +85,7 @@
     return `<header class="view-head">
         <p class="eyebrow">${escapeHtml(eyebrow)}${context ? ` · ${escapeHtml(context)}` : ''}</p>
         ${titled('h2', 'view-title', scopeTitle, 200) || '<h2 class="view-title">Untitled selection</h2>'}
-        ${meta ? `<p class="view-meta">${meta}</p>` : ''}
+        ${meta ? `<p class="view-meta">${escapeHtml(meta)}</p>` : ''}
         ${notes}
       </header>`;
   }
@@ -103,7 +104,7 @@
   }
 
   function chip(attrs, on, label) {
-    return `<button class="chip" type="button" ${attrs} aria-pressed="${!!on}">${label}</button>`;
+    return `<button class="chip" type="button" ${attrs} aria-pressed="${!!on}">${escapeHtml(label)}</button>`;
   }
 
   /** Wire "View p. N" buttons and data-go-tab buttons inside a rendered view. */

@@ -36,8 +36,8 @@
     const cls = ['tree-row', sel ? 'is-selected' : '', o.sub ? 'tree-sub' : '', o.cls || ''].filter(Boolean).join(' ');
     return `<div class="${cls}">
         <button class="tree-main" type="button" data-key="${sv.escapeHtml(key)}" title="${sv.escapeHtml(o.hint ? `${t.full} · ${o.hint}` : t.full)}" ${sel ? 'aria-current="true"' : ''}>
-          ${o.num ? `<span class="tree-num">${o.num}</span>` : ''}<span class="tree-label">${t.html || 'Untitled'}</span>
-          ${o.tag ? `<span class="tag">${o.tag}</span>` : ''}${o.meta ? `<span class="tree-meta">${o.meta}</span>` : ''}
+          ${o.num ? `<span class="tree-num">${sv.escapeHtml(o.num)}</span>` : ''}<span class="tree-label">${t.html || 'Untitled'}</span>
+          ${o.tag ? `<span class="tag">${sv.escapeHtml(o.tag)}</span>` : ''}${o.meta ? `<span class="tree-meta">${sv.escapeHtml(o.meta)}</span>` : ''}
         </button>
         <button class="tree-quiz" type="button" data-key="${sv.escapeHtml(key)}" data-quiz aria-label="Quiz: ${sv.escapeHtml(t.full)}">Quiz</button>
       </div>`;
@@ -85,7 +85,7 @@
     const esc = PDFStudy.studyViews.escapeHtml;
     return `<details class="tree-group" ${forceOpen || hasSel ? 'open' : ''}>
         <summary class="tree-row tree-summary${hasSel ? ' has-selected' : ''}" title="${esc(hint ? `${t.full} · ${hint}` : t.full)}">
-          <span class="tree-main"><span class="tree-label">${t.html}</span><span class="tree-meta">${meta}</span></span>
+          <span class="tree-main"><span class="tree-label">${t.html}</span><span class="tree-meta">${esc(meta)}</span></span>
         </summary>
         ${row(`c${ch.id}`, chScope, ch.startPage, { label: 'Whole chapter', meta, hint, sub: true })}
         ${secs.map((sec) => sectionRow(ch, sec, true)).join('')}
@@ -153,9 +153,9 @@
           <summary>Study a page range</summary>
           <form class="tree-range-row" id="customRangeForm">
             ${fromLabel}
-            <input type="number" id="customStartPage" min="1" max="${total}" value="${appState.selectedScope.startPage}" class="input input-num" aria-describedby="customRangePrinted" />
+            <input type="number" id="customStartPage" min="1" max="${total}" value="${Number(appState.selectedScope.startPage) || 1}" class="input input-num" aria-describedby="customRangePrinted" />
             <label for="customEndPage">to</label>
-            <input type="number" id="customEndPage" min="1" max="${total}" value="${Math.min(total, appState.selectedScope.endPage)}" class="input input-num" aria-describedby="customRangePrinted" />
+            <input type="number" id="customEndPage" min="1" max="${total}" value="${Math.min(total, Number(appState.selectedScope.endPage) || total)}" class="input input-num" aria-describedby="customRangePrinted" />
             <button class="btn btn-secondary btn-sm" id="applyCustomRangeBtn" type="submit">Study</button>
           </form>
           <p class="tree-range-note" id="customRangePrinted" aria-live="polite"></p>

@@ -113,7 +113,8 @@
     const fences = { cases: ['{', ''], pmatrix: ['(', ')'], bmatrix: ['[', ']'], vmatrix: ['|', '|'], Bmatrix: ['{', '}'] };
     const [l, r] = fences[name] || ['', ''];
     const f = (ch) => (ch ? `<span class="math-fence">${esc(ch)}</span>` : '');
-    return `<span class="math-env math-${esc(name)}">${f(l)}<span class="math-grid${name === 'cases' ? ' math-cases-grid' : ''}">${cells}</span>${f(r)}</span>`;
+    const cls = String(name || '').replace(/[^A-Za-z0-9_-]/g, '');
+    return `<span class="math-env${cls ? ` math-${cls}` : ''}">${f(l)}<span class="math-grid${name === 'cases' ? ' math-cases-grid' : ''}">${cells}</span>${f(r)}</span>`;
   };
   Parser.prototype.command = function () {
     const name = this.readCmd();

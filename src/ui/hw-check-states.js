@@ -9,7 +9,7 @@
 (function (root) {
   const PDFStudy = (root.PDFStudy = root.PDFStudy || {});
 
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = (s) => (PDFStudy.studyViews ? PDFStudy.studyViews.escapeHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const button = (cls, act, label) => `<button class="btn ${cls}" type="button" data-act="${act}">${label}</button>`;
   const onward = (ctx, cls) => (ctx.last ? button(cls, 'done', 'Done') : button(cls, 'next-page', 'Next page'));
 

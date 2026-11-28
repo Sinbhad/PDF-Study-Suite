@@ -110,7 +110,7 @@
     if (!title && !body) return '';
     const kindTag = { question: 'Question', table: 'Table', section: 'Section' }[e.kind] || '';
     return `<article class="slide${e.kind === 'section' || e.kind === 'title' ? ' is-section' : ''}">
-        <div class="slide-head"><span class="label nums">${e.topicLabel || slideLabel(e)}</span>${kindTag ? `<span class="tag">${kindTag}</span>` : ''}${sv.pageJump(e.slideNumber)}</div>
+        <div class="slide-head"><span class="label nums">${sv.escapeHtml(e.topicLabel || slideLabel(e))}</span>${kindTag ? `<span class="tag">${kindTag}</span>` : ''}${sv.pageJump(e.slideNumber)}</div>
         ${title}${body}${PDFStudy.slideNotes ? PDFStudy.slideNotes.html(e.slideNumber) : ''}
       </article>`;
   }

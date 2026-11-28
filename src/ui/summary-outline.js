@@ -23,7 +23,10 @@
     text: 'Part of this text was garbled when the page was read. Check the page.',
   };
 
-  const slideJump = (n) => (n > 0 ? `<button class="page-jump" type="button" data-jump-page="${n}">Slide&nbsp;${n}</button>` : '');
+  const slideJump = (n) => {
+    const p = parseInt(n, 10);
+    return p > 0 ? `<button class="page-jump" type="button" data-jump-page="${p}">Slide&nbsp;${p}</button>` : '';
+  };
   const refId = (ref) => `sum-${String(ref).replace(/[^\w-]/g, '')}`;
   const refAttr = (ref) => (ref ? ` id="${refId(ref)}" tabindex="-1"` : '');
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

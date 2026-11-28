@@ -10,7 +10,7 @@
 (function (root) {
   const PDFStudy = (root.PDFStudy = root.PDFStudy || {});
 
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = (s) => (PDFStudy.studyViews ? PDFStudy.studyViews.escapeHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const T = () => PDFStudy.hwCheckText;
   const grows = () => Boolean(root.CSS && root.CSS.supports && root.CSS.supports('field-sizing', 'content'));
 

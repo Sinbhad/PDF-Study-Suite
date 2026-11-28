@@ -142,3 +142,7 @@ Files over about 250 lines are listed by the verification script as a prompt to 
 PDF parsing and page rendering use [PDF.js](https://github.com/mozilla/pdf.js) by Mozilla, licensed under Apache 2.0.
 
 Math is set in the [STIX Two](https://github.com/stipub/stixfonts) fonts by the STI Pub Companies, licensed under the SIL Open Font License 1.1 (`vendor/fonts/stix-two/OFL.txt`).
+
+Interface and reading text are set in [Inter](https://github.com/rsms/inter) by the Inter Project Authors, licensed under the SIL Open Font License 1.1 (`vendor/fonts/inter/OFL.txt`).
+
+Code and monospace text are set in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors, licensed under the SIL Open Font License 1.1 (`vendor/fonts/jetbrains-mono/OFL.txt`).

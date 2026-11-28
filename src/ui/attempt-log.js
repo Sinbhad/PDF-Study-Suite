@@ -98,10 +98,11 @@
     const info = PDFStudy.docState.lastAttempt(PDFStudy.docSession.state(), kind, scopeId());
     if (!head || !info || container.querySelector('.last-time')) return;
     const missed = info.missed.filter(PDFStudy.quizCard.isValid);
+    const esc = PDFStudy.studyViews.escapeHtml;
     const when = PDFStudy.reviewSchedule.shortDate(info.last.at);
     const retryLabel = missed.length === 1 ? 'Retry the one you missed' : `Retry the ${missed.length} you missed`;
-    head.insertAdjacentHTML('afterend', `<p class="last-time"><span>Last time: <strong>${info.last.score}/${info.last.total}</strong> on ${when}.</span>
-        ${missed.length ? `<button class="btn-link act" type="button" data-retry-stored>${retryLabel}</button>` : ''}</p>`);
+    head.insertAdjacentHTML('afterend', `<p class="last-time"><span>Last time: <strong>${esc(info.last.score)}/${esc(info.last.total)}</strong> on ${esc(when)}.</span>
+        ${missed.length ? `<button class="btn-link act" type="button" data-retry-stored>${esc(retryLabel)}</button>` : ''}</p>`);
     const btn = container.querySelector('[data-retry-stored]');
     if (btn) btn.onclick = () => retryStored(container, kind, missed);
   }

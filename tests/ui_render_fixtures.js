@@ -308,5 +308,143 @@ check('summaryView: slide_deck mode never renders book exercises',
   slideExBox.innerHTML.slice(0, 200));
 P.main = savedMain;
 
+// 14. Render safety & XSS regression suite (malicious PDF /PageLabels, quote breakouts, storage, formulas)
+const xssImg = '<img src=x onerror=alert(1)>';
+const xssAttr = '" autofocus onfocus="alert(1)" \' onmouseover=\'alert(1)';
+check('studyViews.escapeHtml escapes &, <, >, " and single quote',
+  sv.escapeHtml(`a&b<c>d"e'f`) === 'a&amp;b&lt;c&gt;d&quot;e&#39;f',
+  sv.escapeHtml(`a&b<c>d"e'f`));
+
+const badJump = sv.pageJump(3, xssImg);
+check('studyViews.pageJump escapes label',
+  !/<img/i.test(badJump) && badJump.includes('&lt;img src=x onerror=alert(1)&gt;'),
+  badJump);
+const badHead = sv.viewHead('Summary', xssImg, xssImg);
+check('studyViews.viewHead escapes title and meta',
+  !/<img/i.test(badHead) && (badHead.match(/&lt;img/g) || []).length >= 2,
+  badHead);
+const badChip = sv.chip('data-mode="single"', true, xssImg);
+check('studyViews.chip escapes label',
+  !/<img/i.test(badChip) && badChip.includes('&lt;img'),
+  badChip);
+
+const badEnv = mr.renderMath('\\begin{cases" onclick="alert(1)} x \\end{cases" onclick="alert(1)}', true);
+const hiddenEnv = mr.renderMath('\\begin{cases hidden} x \\end{cases hidden}', true);
+check('mathRenderer.renderMath sanitizes env class suffix',
+  !/onclick="/i.test(badEnv) && /class="math-env math-casesonclickalert1"/.test(badEnv) &&
+  !/class="[^"]*\bhidden\b[^"]*"/.test(hiddenEnv) && /class="math-env math-caseshidden"/.test(hiddenEnv),
+  `${badEnv} | ${hiddenEnv}`);
+
+const badSlideHtml = sum.slideHtml({ slideNumber: 1, topicLabel: xssImg, title: xssAttr, takeaways: [xssImg] }, new Map());
+const badSlideNumHtml = sum.slideHtml({ slideNumber: xssImg, title: 'Slide title', takeaways: ['Point'] }, new Map());
+check('summaryView.slideHtml escapes topicLabel and fallback slideNumber',
+  !/<img/i.test(badSlideHtml) && !/onfocus="/i.test(badSlideHtml) && badSlideHtml.includes('&lt;img') &&
+  !/<img/i.test(badSlideNumHtml) && badSlideNumHtml.includes('&lt;img'),
+  `${badSlideHtml} | ${badSlideNumHtml}`);
+
+const badOutline = P.summaryOutline.outlineHtml({
+  kind: 'deck',
+  lead: xssImg,
+  terms: [],
+  sections: [{ title: xssImg, page: 1, topics: [{ title: 'T', slides: [{ page: xssImg, bullets: [{ text: 'Safe point' }] }] }] }],
+});
+check('summaryOutline escapes lead/title and rejects non-numeric slideJump page',
+  !/<img/i.test(badOutline) && !/data-jump-page=/.test(badOutline) && badOutline.includes('&lt;img'),
+  badOutline);
+
+ui('sidebar-tree.js');
+const prevDoc = global.document;
+const prevMainForSidebar = P.main;
+try {
+  const treeEl = {
+    innerHTML: '',
+    contains: () => false,
+    querySelector: (sel) => {
+      if (sel === '#sidebarSearchInput') return { oninput: null, selectionStart: 0 };
+      if (sel === '#customStartPage') return { value: '1' };
+      if (sel === '#customEndPage') return { value: '2' };
+      if (sel === '#customRangePrinted') return { textContent: '', hidden: false };
+      if (sel === '#customRangeForm') return { oninput: null, onsubmit: null };
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const headingEl = { textContent: '' };
+  global.document = {
+    activeElement: null,
+    getElementById: (id) => (id === 'scopeTreeContainer' ? treeEl : id === 'sidebarHeading' ? headingEl : null),
+  };
+  const maliciousState = {
+    activeMode: 'book',
+    parsedPdf: { numPages: 2, pageLabels: [`${xssImg}1`, `${xssAttr}2`] },
+    selectedScope: { id: 'sec-1', type: 'section', title: 'S', startPage: 1, endPage: 2 },
+    bookHierarchy: {
+      chapters: [
+        {
+          id: 'ch-1', title: `Chapter 1 ${xssImg}`, startPage: 1, endPage: 2,
+          sections: [{ id: 'sec-1', title: `Section 1.1 ${xssAttr}`, startPage: 1, endPage: 2 }],
+        },
+        { id: 'ch-2', title: `Leaf ${xssImg}`, startPage: 2, endPage: 2, sections: [] },
+      ],
+    },
+  };
+  P.main = { appState: maliciousState };
+  P.sidebarTree.renderSidebarScopeTree(maliciousState, () => {});
+  check('sidebar-tree escapes malicious PDF /PageLabels in chapterNode and row',
+    !/<img/i.test(treeEl.innerHTML) &&
+    !/autofocus onfocus="/i.test(treeEl.innerHTML) &&
+    treeEl.innerHTML.includes('&lt;img src=x onerror=alert(1)&gt;1') &&
+    treeEl.innerHTML.includes('&quot; autofocus onfocus=&quot;alert(1)&quot; &#39; onmouseover=&#39;alert(1)2'),
+    treeEl.innerHTML);
+} finally {
+  global.document = prevDoc;
+  P.main = prevMainForSidebar;
+}
+
+require(path.join(__dirname, '..', 'src', 'nlp', 'doc-state.js'));
+require(path.join(__dirname, '..', 'src', 'nlp', 'review-schedule.js'));
+const attemptLog = ui('attempt-log.js');
+const prevMainForLog = P.main;
+const prevSessionForLog = P.docSession;
+try {
+  let inserted = '';
+  const fakeHead = { insertAdjacentHTML: (_pos, markup) => { inserted += markup; } };
+  const fakeContainer = {
+    querySelector: (sel) => (sel === '.view-head' ? fakeHead : null),
+  };
+  P.main = { appState: { activeTab: 'quiz', activeMode: 'book', selectedScope: { id: 'sec-1', title: 'S' } } };
+  P.docSession = {
+    state: () => ({
+      attempts: [{ kind: 'quiz', scopeId: 'book:sec-1', at: Date.UTC(2026, 10, 12), score: xssImg, total: xssAttr, retry: false, rows: [], missed: [] }],
+    }),
+  };
+  attemptLog.drawn(fakeContainer, [], { answers: {}, retrying: false });
+  check('attemptLog escapes tampered IndexedDB score and total',
+    inserted.includes('&lt;img src=x onerror=alert(1)&gt;') &&
+    inserted.includes('&quot; autofocus onfocus=&quot;alert(1)&quot; &#39; onmouseover=&#39;alert(1)') &&
+    !/<img/i.test(inserted) &&
+    !/autofocus onfocus="/i.test(inserted),
+    inserted);
+} finally {
+  P.main = prevMainForLog;
+  P.docSession = prevSessionForLog;
+}
+
+ui('hw-check-text.js');
+ui('hw-check-lines.js');
+const hwStates = ui('hw-check-states.js');
+const hwLinesHtml = P.hwCheckLines.html({
+  pageNumber: 1,
+  rows: [{ id: `r-${xssAttr}`, line: 1, part: 1, parts: 1, state: 'check', text: `</textarea>${xssImg}`, math: false, box: null }],
+  currentId: null,
+  left: 1,
+  last: true,
+});
+const hwStateHtml = hwStates.html('unread', { pageNumber: 1, total: 1, last: true, left: 0, draft: `</textarea>${xssImg}`, reason: xssAttr });
+check('hw-check-lines and hw-check-states escape textarea breakouts and single quotes',
+  !/<img/i.test(hwLinesHtml) && hwLinesHtml.includes('&lt;/textarea&gt;&lt;img') && hwLinesHtml.includes('&#39;') &&
+  !/<img/i.test(hwStateHtml) && hwStateHtml.includes('&lt;/textarea&gt;&lt;img') && hwStateHtml.includes('&#39;'),
+  `${hwLinesHtml.slice(0, 200)} | ${hwStateHtml.slice(0, 200)}`);
+
 console.log(`ui_render_fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

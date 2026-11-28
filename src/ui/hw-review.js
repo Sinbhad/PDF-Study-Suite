@@ -10,7 +10,7 @@
   const need = (name, file) => PDFStudy[name] || (typeof require === 'function' ? require(file) : null);
   const text = () => need('hwCheckText', './hw-check-text.js');
 
-  const esc = (s) => (PDFStudy.studyViews ? PDFStudy.studyViews.escapeHtml(s) : String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])));
+  const esc = (s) => (PDFStudy.studyViews ? PDFStudy.studyViews.escapeHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const byId = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
   const lowLimit = () => (PDFStudy.ocrLines && PDFStudy.ocrLines.LOW_CONFIDENCE) || LOW;
 
