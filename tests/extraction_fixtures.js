@@ -39,6 +39,47 @@
     check('real columns of one list keep column order', JSON.stringify(itemNumbers(real)) === '[1,2,3,4,5,6,7,8]', fmt(real));
     const two = lines(S, [...col(1, 72), ...col(1, 300)]);
     check('two separate lists side by side stay apart', JSON.stringify(itemNumbers(two)) === '[1,2,3,4,1,2,3,4]', fmt(two));
+
+    // 3-column exercise grid with (a) sub-parts: read item by item, never merging "(a) ... (a) ..."
+    const cell3 = (n, x, y) => [it(`${n}. Find g`, x, y), it('(a) limit at 0', x + 8, y + 12), it('(b) limit at 1', x + 8, y + 24)];
+    const grid3 = lines(S, [
+      ...cell3(1, 50, 100), ...cell3(2, 220, 100), ...cell3(3, 390, 100),
+      ...cell3(4, 50, 145), ...cell3(5, 220, 145), ...cell3(6, 390, 145),
+    ]);
+    const C = require('../tools/eval-text-counters.js');
+    const grid3Text = grid3.map((l) => l.formattedText).join('\n');
+    check('3-column exercise grid reads 1..6 with zero merged/clashing (a) sub-parts',
+      JSON.stringify(itemNumbers(grid3)) === '[1,2,3,4,5,6]' &&
+      C.subPartClashes(grid3Text.split('\n')).length === 0 &&
+      !grid3.some((l) => /\(a\).*\(a\)/.test(l.text)), fmt(grid3));
+
+    // 2-row exercise pair under a spanning heading splits cleanly so "(a)" never merges with "(a)"
+    const pair2 = lines(S, [
+      it('In Exercises 21 and 22, find the derivative of each function.', 72, 80, 'r', 10, 380),
+      it('21. Let f(x) = x + 1', 72, 100), it('22. Let g(x) = x - 1', 310, 100),
+      it('(a) evaluate at x = 0', 84, 114), it('(a) evaluate at x = 2', 322, 114),
+    ]);
+    const pair2Lines = pair2.map((l) => l.formattedText);
+    check('2-row exercise pair splits columns with zero merged or clashing (a) rows',
+      JSON.stringify(itemNumbers(pair2)) === '[21,22]' &&
+      C.subPartClashes(pair2Lines).length === 0 &&
+      !pair2.some((l) => /\(a\).*\(a\)/.test(l.text)), fmt(pair2));
+
+    // Split number+dot spans ("33" + ".") and vertical list with decimal "1.5" in right column
+    const splitNum = lines(S, [
+      it('33', 72, 100, 'r', 10, 10), it('. Alpha item', 82, 100), it('(a) part', 84, 112),
+      it('34', 280, 100, 'r', 10, 10), it('. Beta item', 290, 100), it('(a) part', 292, 112),
+      it('35', 72, 132, 'r', 10, 10), it('. Gamma item', 82, 132), it('(a) part', 84, 144),
+      it('36', 280, 132, 'r', 10, 10), it('. Delta item', 290, 132), it('(a) part', 292, 144),
+    ]);
+    check('split number+dot spans keep item-by-item grid order', JSON.stringify(itemNumbers(splitNum)) === '[33,34,35,36]', fmt(splitNum));
+    const vertDec = lines(S, [
+      ...col(19, 72),
+      it('23. Compare value', 300, 100), it('1.5 is the threshold', 300, 114), it('24. Next item', 300, 128), it('25. Last item', 300, 142),
+    ]);
+    const vertNums = vertDec.map((l) => (l.text.match(/^(\d+)\.(?!\d)/) || [])[1]).filter(Boolean).map(Number);
+    check('decimal "1.5" in right column never triggers false grid interleaving',
+      JSON.stringify(vertNums) === '[19,20,21,22,23,24,25]', fmt(vertDec));
   }
 
   function checkMathProse(S, check) {
@@ -106,6 +147,36 @@
     check('exercise items survive, side by side or small', ['5. $\\lim', '6. $\\lim', '(b) $\\cos', '61. $(\\sqrt 3'].every((k) => out.exerciseText.includes(k)), out.exerciseText);
     check('hyphenated exercise prompt is joined', out.exerciseText.includes('an indeterminate form?'), out.exerciseText);
     check('hyphenated margin note is joined', out.text.includes('Descartes made many contributions to philosophy'), out.text);
+
+    // Compound hyphen preservation vs syllabic de-hyphenation (including currency lines, capitalized words, bold, margin notes)
+    const joinPair = (a, b) => { const arr = [a]; S.scopeLines.pushProseLine(arr, b); return arr.join(' | '); };
+    check('real compounds keep hyphens across line breaks',
+      joinPair('A second-', 'degree polynomial.') === 'A second-degree polynomial.' &&
+      joinPair('Second-', 'degree curves appear.') === 'Second-degree curves appear.' &&
+      joinPair('Use **first-', '**order** logic.') === 'Use **first- | **order** logic.' &&
+      joinPair('Use **first-**', '**order** logic.') === 'Use **first-order** logic.' &&
+      joinPair('The one-', 'sided limit exists.') === 'The one-sided limit exists.' &&
+      joinPair('A real-', 'valued function.') === 'A real-valued function.' &&
+      joinPair('A well-', 'defined mapping.') === 'A well-defined mapping.' &&
+      joinPair('On the x-', 'axis we plot.') === 'On the x-axis we plot.' &&
+      joinPair('A 32-', 'bit integer.') === 'A 32-bit integer.',
+      joinPair('A second-', 'degree polynomial.'));
+    check('syllabic wraps and closed words still join without hyphens',
+      joinPair('A contin-', 'uous function.') === 'A continuous function.' &&
+      joinPair('Contin-', 'uous curves.') === 'Continuous curves.' &&
+      joinPair('The second-', 'ary root.') === 'The secondary root.' &&
+      joinPair('An anti-', 'derivative exists.') === 'An antiderivative exists.' &&
+      joinPair('A multi-', 'level queue.') === 'A multilevel queue.' &&
+      joinPair('The mid-', 'point formula.') === 'The midpoint formula.',
+      joinPair('A contin-', 'uous function.'));
+    check('single currency price ($12.80) on a line does not block de-hyphenation',
+      joinPair('It costs $12.80 for a contin-', 'uous plan.') === 'It costs $12.80 for a continuous plan.' &&
+      joinPair('It costs $12.80 for a second-', 'degree kit.') === 'It costs $12.80 for a second-degree kit.',
+      joinPair('It costs $12.80 for a contin-', 'uous plan.'));
+    const mn = require('../src/pdf/margin-notes.js');
+    check('margin notes preserve compound hyphens while mending syllabic breaks',
+      mn.noteText([{ raw: 'A second-' }, { raw: 'degree curve is contin-' }, { raw: 'uous.' }]) === 'A second-degree curve is continuous.',
+      mn.noteText([{ raw: 'A second-' }, { raw: 'degree curve is contin-' }, { raw: 'uous.' }]));
   }
 
   function checkCounters(check) {

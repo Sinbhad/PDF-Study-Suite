@@ -80,8 +80,55 @@
   const STIX_CALLIGRAPHY = {};
   [...SCRIPT_CAPITALS].forEach((ch, i) => { STIX_CALLIGRAPHY[`uni${(0xe22d + i).toString(16).toUpperCase()}`] = ch; });
 
+  // Standard Adobe PostScript glyph names for custom-encoded text fonts missing ToUnicode
+  const ADOBE_TEXT = {
+    space: ' ', nbspace: ' ', zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6',
+    seven: '7', eight: '8', nine: '9', period: '.', comma: ',', colon: ':', semicolon: ';', hyphen: '-',
+    endash: '–', emdash: '—', parenleft: '(', parenright: ')', bracketleft: '[', bracketright: ']',
+    quotedblleft: '“', quotedblright: '”', quoteleft: '‘', quoteright: '’', quotesingle: "'", quotedbl: '"',
+    slash: '/', backslash: '\\', question: '?', exclam: '!', plus: '+', equal: '=', less: '<', greater: '>',
+    percent: '%', dollar: '$', ampersand: '&', asterisk: '*', at: '@', numbersign: '#', underscore: '_',
+    asciicircum: '^', asciitilde: '~', grave: '`', fi: 'fi', fl: 'fl', ff: 'ff', ffi: 'ffi', ffl: 'ffl',
+    f_i: 'fi', f_l: 'fl', f_f: 'ff', f_f_i: 'ffi', f_f_l: 'ffl',
+    eacute: 'é', egrave: 'è', ecircumflex: 'ê', edieresis: 'ë', aacute: 'á', agrave: 'à', acircumflex: 'â',
+    adieresis: 'ä', atilde: 'ã', aring: 'å', oacute: 'ó', ograve: 'ò', ocircumflex: 'ô', odieresis: 'ö',
+    otilde: 'õ', uacute: 'ú', ugrave: 'ù', ucircumflex: 'û', udieresis: 'ü', iacute: 'í', igrave: 'ì',
+    icircumflex: 'î', idieresis: 'ï', ntilde: 'ñ', ccedilla: 'ç', germandbls: 'ß',
+    Eacute: 'É', Egrave: 'È', Aacute: 'Á', Agrave: 'À', Adieresis: 'Ä', Oacute: 'Ó', Odieresis: 'Ö',
+    Uacute: 'Ú', Udieresis: 'Ü', Ntilde: 'Ñ', Ccedilla: 'Ç',
+    alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+    iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', omicron: 'ο', pi: 'π', rho: 'ρ',
+    sigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
+    Alpha: 'Α', Beta: 'Β', Gamma: 'Γ', Delta: 'Δ', Epsilon: 'Ε', Zeta: 'Ζ', Eta: 'Η', Theta: 'Θ',
+    Iota: 'Ι', Kappa: 'Κ', Lambda: 'Λ', Mu: 'Μ', Nu: 'Ν', Xi: 'Ξ', Omicron: 'Ο', Pi: 'Π', Rho: 'Ρ',
+    Sigma: 'Σ', Tau: 'Τ', Upsilon: 'Υ', Phi: 'Φ', Chi: 'Χ', Psi: 'Ψ', Omega: 'Ω',
+  };
+
+  /** Resolves a standard Adobe glyph name ("A", "zero", "fi", "uni0041", "u00E9") to Unicode text, or null. */
+  function glyphNameToText(glyph) {
+    if (!glyph) return null;
+    const raw = String(glyph).trim();
+    if (!raw || raw === '.notdef') return null;
+    // Strip PostScript variant suffix ("A.sc", "zero.oldstyle", "fi.alt")
+    const g = raw.replace(/\.[A-Za-z0-9_]+$/, '');
+    if (/^[A-Za-z]$/.test(g)) return g;
+    if (ADOBE_TEXT[g] !== undefined) return ADOBE_TEXT[g];
+    if (NAMED[g] !== undefined) return NAMED[g];
+    const uni = g.match(/^(?:uni([0-9A-Fa-f]{4})|u([0-9A-Fa-f]{4,5}))$/);
+    if (uni) {
+      const cp = parseInt(uni[1] || uni[2], 16);
+      if (cp >= 0x20 && cp <= 0x10ffff && !(cp >= 0x7f && cp <= 0x9f) && !(cp >= 0xd800 && cp <= 0xf8ff) && cp !== 0xfffd) {
+        const s = String.fromCodePoint(cp);
+        return LIGATURES[s] || s;
+      }
+    }
+    return null;
+  }
+
   const LIGATURES = { 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st' };
   const MATH_FAMILY_RE = /mathematicalpi|symbol|^cm(?:sy|mi|ex|bsy|mib|r)|^ms(?:bm|am)|^mt(?:mi|sy|ex|extra)|euclid|stix|math/i;
+
+  const DINGBAT_FAMILY_RE = /wingding|webding|dingbat|marlett|zapf|symbol|mtextra/i;
 
   /** "LNKEAO+MathematicalPi-One" -> { base: 'MathematicalPi-One', pi: 'One', isMath: true } */
   function familyInfo(realName) {
@@ -95,20 +142,31 @@
       mathPro: /MATHPRO\d*$/i.test(base),
       calligraphy: /^STIX(?:Math)?(?:Calligraphy|Script)/i.test(base),
       wingdings: /^Wingdings(?:-Regular)?$/i.test(base),
+      dingbat: DINGBAT_FAMILY_RE.test(base),
     };
   }
 
   /** Repairs one character. glyph: real glyph name when the loader could resolve it (else null). */
-  function decodeChar(ch, fam, glyph) {
+  function decodeChar(ch, fam, glyph, opts) {
     if (LIGATURES[ch]) return LIGATURES[ch];
     // MATHPRO subsets carry only a standard-encoding guess ("S"), never a real symbol name
     if (fam && fam.mathPro && MATHPRO_FALLBACK[ch] && (!glyph || glyph === ch || glyph === STANDARD_NAME[ch])) return MATHPRO_FALLBACK[ch];
+    const forceGlyph = Boolean(opts && opts.forceGlyph);
     if (glyph) {
       const g = String(glyph);
       if (fam && fam.calligraphy && STIX_CALLIGRAPHY[g]) return STIX_CALLIGRAPHY[g];
       if (fam && fam.pi && PI_NAMES[g] !== undefined) return PI_NAMES[g];
       if (fam && fam.pi && /^HS?\d+$/.test(g)) return PI_NAMES[g.replace(/^HS/, 'H')] || (ch.charCodeAt(0) < 32 ? '' : ch);
-      if (NAMED[g] !== undefined && (ch.charCodeAt(0) < 32 || /[\uE000-\uF8FF]/.test(ch) || fam.isMath)) return NAMED[g];
+      if (NAMED[g] !== undefined && (ch.charCodeAt(0) < 32 || /[\uE000-\uF8FF]/.test(ch) || fam.isMath || forceGlyph)) return NAMED[g];
+      const cp0 = ch.charCodeAt(0);
+      const isSymbolPua = cp0 >= 0xf020 && cp0 <= 0xf0ff;
+      const badChar = cp0 < 32 || (cp0 >= 0x7f && cp0 <= 0x9f) || /[\uE000-\uF8FF\uFFFD]/.test(ch);
+      // Never map dingbat/symbol fonts or Microsoft Symbol-encoded PUA (U+F020..U+F0FF bullets) to Latin letters
+      const allowTextName = !(fam && (fam.dingbat || fam.isMath || fam.pi)) && (!isSymbolPua || forceGlyph);
+      if (allowTextName && (badChar || forceGlyph)) {
+        const resolved = glyphNameToText(g);
+        if (resolved !== null) return resolved;
+      }
     } else if (fam && fam.pi && PI_FALLBACK[fam.pi] && PI_FALLBACK[fam.pi][ch]) {
       return PI_FALLBACK[fam.pi][ch];
     }
@@ -121,17 +179,17 @@
   }
 
   /** Decodes a whole PDF.js item string; glyphOf(ch, index) may return the glyph name for that char. */
-  function decodeString(str, fam, glyphOf) {
+  function decodeString(str, fam, glyphOf, opts) {
     let out = '';
     let i = 0;
     for (const ch of String(str || '')) {
-      out += decodeChar(ch, fam || { isMath: false }, glyphOf ? glyphOf(ch, i) : null);
+      out += decodeChar(ch, fam || { isMath: false }, glyphOf ? glyphOf(ch, i) : null, opts);
       i++;
     }
     return out;
   }
 
-  PDFStudy.mathGlyphs = { decodeChar, decodeString, familyInfo, PI_NAMES, NAMED, PUA, MATH_FAMILY_RE };
+  PDFStudy.mathGlyphs = { decodeChar, decodeString, familyInfo, glyphNameToText, PI_NAMES, NAMED, PUA, MATH_FAMILY_RE };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = PDFStudy.mathGlyphs;
   }

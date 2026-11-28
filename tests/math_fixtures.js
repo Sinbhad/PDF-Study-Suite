@@ -199,6 +199,21 @@
       price.length === 1 && !price[0].hasMath && !/\$[^$\d]/.test(price[0].formattedText) &&
       price[0].formattedText.includes('$12.80') && price[0].formattedText.includes('$100'),
       price[0] && price[0].formattedText);
+    const wrappedPrice = lines(S, [
+      it('Net loss', 72, 100), it('($12.80)', 120, 100), it('or', 165, 100), it('−$12.80', 180, 100, 'p1', 10, 38),
+      it('range', 226, 100), it('$12.80–$15.00', 260, 100), it('for', 330, 100), it('x', 350, 100, 'i', 10, 6), it('items.', 360, 100),
+    ]);
+    check('parenthesised/signed/range currency stays prose while inline variable $x$ stays math',
+      wrappedPrice.length === 1 && wrappedPrice[0].formattedText.includes('($12.80)') &&
+      wrappedPrice[0].formattedText.includes('$12.80–$15.00') && wrappedPrice[0].formattedText.includes('for $x$ items.'),
+      wrappedPrice[0] && wrappedPrice[0].formattedText);
+    const splitCur = lines(S, [
+      it('Fee', 72, 100, 'r', 10, 18), it('($', 96, 100, 'r', 10, 10), it('12.80)', 106.5, 100, 'r', 10, 30),
+    ]);
+    check('split "($" + "12.80)" currency never opens a math span',
+      splitCur.length === 1 && !splitCur[0].hasMath && splitCur[0].formattedText.includes('($12.80)'),
+      splitCur[0] && splitCur[0].formattedText);
+    check('mathTex escapes literal $ inside TeX spans', S.mathTex.texOf('$') === '\\$', S.mathTex.texOf('$'));
     const highExp = lines(S, [
       it('set', 72, 100, 'r', 10.5, 16), it('to 10', 92, 100, 'r', 10.5, 25),
       it('−14', 118, 95.79, 'r', 8.4, 14), it('when checking.', 135, 100, 'r', 10.5, 65),

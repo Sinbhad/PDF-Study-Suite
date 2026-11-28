@@ -154,7 +154,7 @@
           raw = raw.slice(line.__trimHomeworkHead.length).trim();
         }
         const plain = raw.replace(/\*\*/g, '').trim();
-        const hasTeX = raw.includes('$') || Boolean(line.hasMath);
+        const hasTeX = Boolean(line.hasMath) || (blocks && blocks.hasMathSpan ? blocks.hasMathSpan(raw) : raw.includes('$'));
         if (!plain || (plain.length < 2 && !hasTeX && !line.isCode)) continue;
         // Non-content rows tagged at extraction (line-kinds.js) are listed in scope.lines but kept out of the text
         if (QUARANTINED_KINDS.has(line.kind) && !inExercises) {

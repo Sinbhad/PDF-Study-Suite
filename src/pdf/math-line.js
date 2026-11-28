@@ -113,11 +113,14 @@
     return out;
   }
 
+  const CURRENCY_TOKEN_RE = /^[(\[{“‘"+\-−~]*(?:[A-Z]{1,3})?\$\s*\d[\d,]*(?:\.\d+)?(?:[kKmMbB%]|[)\]}”’".,;:!?/—–\-]|\s*[–—\-]\s*(?:[A-Z]{1,3})?\$\s*\d[\d,]*(?:\.\d+)?(?:[kKmMbB%]|[)\]}”’".,;:!?])?)*$/;
+  const CURRENCY_PREFIX_SPAN_RE = /(?:^|[\s(\[{“‘"+\-−~]|[A-Z]{1,3})\$$/;
+
   function isProse(s) {
     if (s.tex || s.__scriptBase || s.__operand) return false;
     if (s.__quote) return true;
     const text = (s.text || '').trim();
-    if (/^\$\s*\d/.test(text)) return true;
+    if (/^\$\s*\d/.test(text) || CURRENCY_TOKEN_RE.test(text)) return true;
     // An operator set in the program font ("==" in "the == operator") is code in a sentence, not a formula
     if (s.isCode && !s.isMath) return true;
     const isFn = (w) => T().FUNC_RE.test(w);
@@ -241,11 +244,13 @@
     const role = roles(spans);
     const isCurrency = (idx) => {
       const cur = (spans[idx].text || '').trim();
-      if (/^\$\s*\d/.test(cur)) return true;
-      if (cur === '$' && spans[idx + 1] && /^\d/.test((spans[idx + 1].text || '').trim()) &&
-        spans[idx + 1].x0 - spans[idx].x1 < (spans[idx].fontSize || 10) * 0.45) return true;
-      if (idx > 0 && /^\d/.test(cur) && (spans[idx - 1].text || '').trim() === '$' &&
-        spans[idx].x0 - spans[idx - 1].x1 < (spans[idx].fontSize || 10) * 0.45) return true;
+      if (/^\$\s*\d/.test(cur) || CURRENCY_TOKEN_RE.test(cur)) return true;
+      const fs = spans[idx].fontSize || 10;
+      if (CURRENCY_PREFIX_SPAN_RE.test(cur) && spans[idx + 1] && /^\d/.test((spans[idx + 1].text || '').trim()) &&
+        spans[idx + 1].x0 - spans[idx].x1 < fs * 0.65) return true;
+      if (idx > 0 && /^\d[\d,]*(?:\.\d+)?(?:[kKmMbB%]|[)\]}”’".,;:!?/—–\-])*$/.test(cur) &&
+        CURRENCY_PREFIX_SPAN_RE.test((spans[idx - 1].text || '').trim()) &&
+        spans[idx].x0 - spans[idx - 1].x1 < fs * 0.65) return true;
       return false;
     };
     let pieces = [];

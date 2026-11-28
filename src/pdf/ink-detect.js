@@ -19,6 +19,8 @@
   const MIN_WORDS = 5;
   const MIN_PATH_OPS = 20;
   const MIN_IMAGE_OPS = 1;
+  // Visible painted text-showing ops with no usable extracted text mean an unreadable custom font, not a blank page
+  const MIN_UNREADABLE_TEXT_OPS = 5;
   // Freehand annotation strokes that make a page worth reading (a lone tick or underline is not writing)
   const MIN_ANNOTATION_STROKES = 4;
   // A picture next to typed text is read only on a page with few typed words (a title and a caption) ...
@@ -59,21 +61,29 @@
    * constructPath's first argument; both are counted once, never double.
    */
   function opStats(opList, OPS) {
-    const stats = { pathOps: 0, imageOps: 0, textOps: 0 };
+    const stats = { pathOps: 0, imageOps: 0, textOps: 0, visibleTextOps: 0 };
     if (!opList || !Array.isArray(opList.fnArray) || !OPS) return stats;
     const paths = idSet(OPS, PATH_NAMES);
     const images = idSet(OPS, IMAGE_NAMES);
     const texts = idSet(OPS, TEXT_NAMES);
     const fns = opList.fnArray;
     const args = opList.argsArray || [];
+    const modeStack = [];
+    let renderMode = 0;
     for (let i = 0; i < fns.length; i++) {
       const fn = fns[i];
-      if (fn === OPS.constructPath) {
+      if (fn === OPS.save || fn === OPS.paintFormXObjectBegin) modeStack.push(renderMode);
+      else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) renderMode = modeStack.length ? modeStack.pop() : 0;
+      else if (fn === OPS.setTextRenderingMode) renderMode = (args[i] && args[i][0]) || 0;
+      else if (fn === OPS.constructPath) {
         const first = args[i] && args[i][0];
         if (typeof first === 'number' && paths.has(first)) stats.pathOps += 1;
       } else if (paths.has(fn)) stats.pathOps += 1;
       else if (images.has(fn)) stats.imageOps += 1;
-      else if (texts.has(fn)) stats.textOps += 1;
+      else if (texts.has(fn)) {
+        stats.textOps += 1;
+        if (renderMode !== 3 && renderMode !== 7) stats.visibleTextOps += 1;
+      }
     }
     return stats;
   }
@@ -161,13 +171,16 @@
   function assess(pageObj, stats, extra, opts) {
     const pathOps = (stats && stats.pathOps) || 0;
     const imageOps = (stats && stats.imageOps) || 0;
+    const visibleTextOps = (stats && stats.visibleTextOps) || 0;
     const annotationStrokes = (extra && extra.annotationInk && extra.annotationInk.strokes) || 0;
     const words = textLines(pageObj).reduce((sum, l) => sum + (l.wordCount || 0), 0);
-    const hasInk = pathOps >= MIN_PATH_OPS || imageOps >= MIN_IMAGE_OPS || annotationStrokes >= MIN_ANNOTATION_STROKES;
+    const unreadableText = Boolean(pageObj && pageObj.unreadableText) || visibleTextOps >= MIN_UNREADABLE_TEXT_OPS;
+    const hasInk = pathOps >= MIN_PATH_OPS || imageOps >= MIN_IMAGE_OPS || annotationStrokes >= MIN_ANNOTATION_STROKES || unreadableText;
     const out = { needsRecognition: false, reason: 'has-text', pathOps, imageOps, annotationStrokes };
     if (words < MIN_WORDS) {
       out.reason = hasInk ? 'no-text' : 'blank';
       out.needsRecognition = hasInk;
+      if (hasInk && unreadableText) out.unreadableText = true;
       return out;
     }
     const mixed = mixedReason(pageObj, words, extra, opts);

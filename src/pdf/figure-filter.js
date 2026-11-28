@@ -21,10 +21,15 @@
   const ITEM_LABEL_RE = /^\$*(?:\d{1,3}\.(?!\d)|\([a-z]\)(?![\^_]))\s*\S/;
   const CAPTION_LABEL_RE = /^\**(?:Figure|Fig\.|Table)\s+(?:[A-Z]\.)?[A-Z]?\d+(?:\.\d+)*\**$/i;
 
+  const CURRENCY_MASK_RE = /\$\s*\d[\d,]*(?:\.\d+)?(?=$|[\s,;:)!?.”’"'—–\-/+\]%]|[kKmMbB]\b|\.(?![A-Za-z0-9$]))/g;
+  const maskCurrency = (fmt) => String(fmt || '').replace(CURRENCY_MASK_RE, (m) => m.replace('$', 'USD'));
   const fmtOf = (l) => String((l && (l.formattedText || l.text)) || '').trim();
-  const proseWords = (fmt) => fmt.replace(MATH_SEG_RE, ' ').replace(/\*\*/g, '').match(/[A-Za-z]{2,}/g) || [];
-  const mathInner = (fmt) => (fmt.match(MATH_SEG_RE) || []).map((m) => m.replace(/^\$+|\$+$/g, '')).join(' ');
-  const isMathOnly = (fmt) => fmt.includes('$') && proseWords(fmt).length === 0 && !/\d/.test(fmt.replace(MATH_SEG_RE, ''));
+  const proseWords = (fmt) => maskCurrency(fmt).replace(MATH_SEG_RE, ' ').replace(/\*\*/g, '').match(/[A-Za-z]{2,}/g) || [];
+  const mathInner = (fmt) => (maskCurrency(fmt).match(MATH_SEG_RE) || []).map((m) => m.replace(/^\$+|\$+$/g, '')).join(' ');
+  const isMathOnly = (fmt) => {
+    const m = maskCurrency(fmt);
+    return m.includes('$') && proseWords(fmt).length === 0 && !/\d/.test(m.replace(MATH_SEG_RE, ''));
+  };
 
   /** Axis letter, tick run or bare point label: carries no statement. */
   function isTickLabel(line, bodySize) {

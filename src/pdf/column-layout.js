@@ -47,7 +47,7 @@
   /** Candidate gutters: runs of near-minimal segment coverage inside the content's middle band. */
   function findCandidates(rows) {
     const segs = rows.flatMap((r) => r.segs);
-    if (segs.length < MIN_SIDE_ROWS * 2) return [];
+    if (segs.length < 4) return [];
     const minX = Math.min(...segs.map((s) => s.x0));
     const maxX = Math.max(...segs.map((s) => s.x1));
     const extent = maxX - minX;
@@ -97,6 +97,21 @@
     return 'X';
   }
 
+  const ITEM_OR_SUBPART_RE = /^(?:\d{1,3}\.(?!\d)|\([a-h]\))/;
+
+  /** Leading label text of a row (joins adjacent spans so "33" + "." or a leading icon before "33." still matches). */
+  function rowLeadText(spans) {
+    const sorted = [...spans].sort((a, b) => a.x0 - b.x0);
+    if (!sorted.length) return '';
+    // Skip a single non-alphanumeric symbol glyph (e.g. graphing-utility icon left of "33.")
+    const start = sorted.length > 1 && /^[^A-Za-z0-9(]$/.test((sorted[0].text || '').trim()) ? 1 : 0;
+    const head = sorted.slice(start, start + 2);
+    if (head.length === 2 && head[1].x0 - head[0].x1 <= Math.max(4, (head[0].fontSize || 10) * 0.5)) {
+      return `${(head[0].text || '').trim()}${(head[1].text || '').trim()}`;
+    }
+    return (head[0].text || '').trim();
+  }
+
   /** Splits rows into vertical blocks of consecutive non-crossing rows; keeps blocks with text side by side. */
   function evaluate(rows, gutter) {
     const blocks = [];
@@ -113,7 +128,11 @@
     const valid = blocks.filter((b) => {
       const left = b.rows.filter((r) => r.sides.includes('L'));
       const right = b.rows.filter((r) => r.sides.includes('R'));
-      if (left.length < MIN_SIDE_ROWS || right.length < MIN_SIDE_ROWS) return false;
+      const sideLabel = (list, side) => list.some((r) => ITEM_OR_SUBPART_RE.test(
+        rowLeadText(r.row.segs.filter((s) => sideOf(s, gutter) === side).flatMap((s) => s.spans))
+      ));
+      const minRows = left.length >= 2 && right.length >= 2 && sideLabel(left, 'L') && sideLabel(right, 'R') ? 2 : MIN_SIDE_ROWS;
+      if (left.length < minRows || right.length < minRows) return false;
       const lTop = left[0].row.y;
       const lBot = left[left.length - 1].row.y;
       const rTop = right[0].row.y;
@@ -129,31 +148,69 @@
 
   const widthOf = (segs) => (segs.length ? Math.max(...segs.map((s) => s.x1)) - Math.min(...segs.map((s) => s.x0)) : 0);
 
+  /** Finds all non-crossing vertical gutters inside one block so 3- or 4-column exercise grids split into all k columns at once. */
+  function blockColumns(blockRows, primaryGutter) {
+    const rawRows = blockRows.map((r) => r.row);
+    const gutters = findCandidates(rawRows)
+      .filter((g) => rawRows.every((row) => !row.segs.some((s) => sideOf(s, g) === 'X')))
+      .sort((a, b) => a.g0 - b.g0);
+    if (!gutters.some((g) => Math.abs(g.g0 - primaryGutter.g0) <= BIN * 2)) gutters.push(primaryGutter);
+    gutters.sort((a, b) => a.g0 - b.g0);
+    // Keep non-overlapping gutters that actually separate text on both sides
+    const cuts = [];
+    for (const g of gutters) {
+      if (cuts.length && g.g0 <= cuts[cuts.length - 1].g1 + BIN) continue;
+      const hasL = rawRows.some((row) => row.segs.some((s) => sideOf(s, g) === 'L'));
+      const hasR = rawRows.some((row) => row.segs.some((s) => sideOf(s, g) === 'R'));
+      if (hasL && hasR) cuts.push(g);
+    }
+    const cols = Array.from({ length: cuts.length + 1 }, () => []);
+    for (const row of rawRows) {
+      for (const seg of row.segs) {
+        let col = 0;
+        while (col < cuts.length && seg.x0 >= cuts[col].g1 - BIN) col++;
+        cols[col].push(...seg.spans);
+      }
+    }
+    return cols.filter((c) => c.length > 0);
+  }
+
   /**
-   * Numbered items printed as a grid ("33. ..  34. .." over "35. ..  36. .."): both sides open with an item
-   * number and the numbers interleave, so the page is read item by item (each with its own sub-parts),
-   * not left column then right. Returns blocks [{ side, spans }] in reading order, or null.
+   * Numbered items printed as a 2-, 3- or 4-column grid ("33. ..  34. .." over "35. ..  36. .."):
+   * columns open with item numbers and the numbers interleave across columns, so the grid is read item by item
+   * (each with its own "(a)", "(b)" sub-parts), never interleaving "(a)" directly after "(a)".
+   * Returns blocks [{ side, spans }] in reading order, or null.
    */
-  function gridItems(sides) {
+  function gridItems(columns) {
+    if (!columns || columns.length < 2) return null;
     const blocks = [];
-    const nums = [[], []];
-    for (let k = 0; k < 2; k++) {
+    const nums = columns.map(() => []);
+    for (let k = 0; k < columns.length; k++) {
       let cur = null;
       let carry = []; // a raised exponent row belongs to the row printed just below it
-      buildRows(sides[k]).forEach((row, i, rows) => {
+      buildRows(columns[k]).forEach((row, i, rows) => {
         const next = rows[i + 1];
         if (next && row.fs < next.fs * 0.8 && next.y - row.y <= next.fs * 0.9) return carry.push(...row.spans);
-        const m = String(row.spans.concat(carry).sort((a, b) => a.x0 - b.x0)[0].text || '').trim().match(/^(\d{1,3})\.(?:\s|$)/);
+        const m = rowLeadText(row.spans.concat(carry)).match(/^(\d{1,3})\.(?!\d)/);
         if (m) nums[k].push(Number(m[1]));
-        if (m || !cur) blocks.push((cur = { side: k, y: row.y, fs: row.fs, spans: [] })); // rows above item 1: a heading tail
+        if (m || !cur) blocks.push((cur = { side: k, y: row.y, fs: row.fs, num: m ? Number(m[1]) : null, spans: [] }));
         cur.spans.push(...carry, ...row.spans);
         carry = [];
       });
     }
-    const [l, r] = nums;
-    const shared = new Set(l.concat(r)).size < l.length + r.length; // two separate lists (1-5 beside 1-4) stay columns
-    if (l.length < 2 || r.length < 2 || shared || Math.min(...r) > Math.max(...l) || Math.min(...l) > Math.max(...r)) return null;
-    return blocks.sort((a, b) => (Math.abs(a.y - b.y) <= Math.min(a.fs, b.fs) * 0.5 ? a.side - b.side : a.y - b.y));
+    const allNums = nums.flat();
+    const shared = new Set(allNums).size < allNums.length; // two separate lists (1-5 beside 1-4) stay columns
+    if (shared || nums.some((col) => col.length === 0) || allNums.length < Math.max(3, columns.length + 1)) return null;
+    const inversions = (seq) => {
+      let inv = 0;
+      for (let i = 1; i < seq.length; i++) if (seq[i] < seq[i - 1]) inv += 1;
+      return inv;
+    };
+    const rowOrdered = blocks.slice().sort((a, b) => (Math.abs(a.y - b.y) <= Math.min(a.fs, b.fs) * 0.5 ? a.side - b.side : a.y - b.y));
+    const colSeq = allNums;
+    const rowSeq = rowOrdered.map((b) => b.num).filter((n) => n !== null);
+    if (inversions(rowSeq) >= inversions(colSeq)) return null;
+    return rowOrdered;
   }
 
   /**
@@ -162,7 +219,7 @@
    */
   function splitRegions(spans, depth = 0, columnBase = 0) {
     const list = (spans || []).filter((s) => s && Number.isFinite(s.x0) && Number.isFinite(s.x1));
-    if (depth > MAX_DEPTH || list.length < MIN_SIDE_ROWS * 2) return [region(list, columnBase, false)];
+    if (depth > MAX_DEPTH || list.length < 4) return [region(list, columnBase, false)];
     const rows = buildRows(list);
     let best = null;
     for (const g of findCandidates(rows)) {
@@ -229,12 +286,13 @@
       if (emitted.has(b)) return;
       emitted.add(b);
       flush();
-      const sides = ['L', 'R'].map((side) => pick(b, side).flatMap((s) => s.spans));
-      const grid = gridItems(sides);
+      const cols = blockColumns(b.rows, gutter);
+      const grid = gridItems(cols);
       if (grid) {
         out.push(...grid.map((g) => region(g.spans, columnBase + g.side, false)));
         return;
       }
+      const sides = ['L', 'R'].map((side) => pick(b, side).flatMap((s) => s.spans));
       sides.forEach((sideSpans, k) => {
         if (sideSpans.length) out.push(...splitRegions(sideSpans, depth + 1, (columnBase + k) * 2));
       });

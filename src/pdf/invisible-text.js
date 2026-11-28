@@ -17,6 +17,16 @@
   const INVISIBLE_MODES = new Set([3, 7]);
   // A page needs at least this many visible, non-space glyphs before its invisible text counts as an overlay
   const MIN_VISIBLE_GLYPHS = 8;
+  // Minimum visible glyphs before learning a non-system font family as a document-wide notes overlay
+  const MIN_LEARN_VISIBLE_GLYPHS = 25;
+  // A page whose hidden layer is far larger than sparse visible stamps/headers/footers is a searchable OCR layer
+  const OCR_LAYER_MIN_HIDDEN = 80;
+  const OCR_LAYER_RATIO = 3;
+  const OCR_LAYER_MAX_VISIBLE = 60;
+  // Explicit OCR engine fonts are always primary searchable content, never notes-app overlays
+  const OCR_FONT_RE = /GlyphLess|Hidden(?:Horz|Vert)?OCR|Tesseract|OmniPage|ABBYY|ClearScan|PaperCapture|FineReader|PDFTronOCR|\bOCR\b/i;
+  // Notes-app handwriting recognition system UI fonts (e.g. Apple Pencil / GoodNotes / Notability)
+  const NOTES_APP_FONT_RE = /^\.(?:SFUI|PingFang|Apple|HelveticaNeue)/i;
   // Item origin vs. hidden glyph origin, in points: the same glyph seen twice lands within rounding
   const ORIGIN_TOLERANCE = 1.5;
 
@@ -125,14 +135,31 @@
     if (!items || !s.hiddenGlyphs) return items || [];
     const families = opts.overlayFamilies || null;
     const nameOf = (id) => (opts.fontNames && opts.fontNames.get(id)) || id;
-    const isOverlayPage = s.visibleGlyphs >= MIN_VISIBLE_GLYPHS;
+    const isOcrFont = (id) => OCR_FONT_RE.test(String(nameOf(id) || ''));
+    const isNotesAppFont = (id) => NOTES_APP_FONT_RE.test(fontFamily(nameOf(id)));
+    const knownOverlay = (id) => !isOcrFont(id) && Boolean(families && families.has(fontFamily(nameOf(id))));
+
+    const hiddenFontIds = [...s.fonts.entries()].filter(([, rec]) => rec.hidden > 0).map(([id]) => id);
+    const hasNotesOrKnown = hiddenFontIds.some((id) => knownOverlay(id) || isNotesAppFont(id));
+    // Searchable OCR PDF with a small visible header/footer/watermark/page number: hidden text is the page content
+    const isPrimaryOcrLayer = !hasNotesOrKnown &&
+      s.hiddenGlyphs >= OCR_LAYER_MIN_HIDDEN &&
+      s.visibleGlyphs < OCR_LAYER_MAX_VISIBLE &&
+      s.hiddenGlyphs >= Math.max(1, s.visibleGlyphs) * OCR_LAYER_RATIO;
+
+    const isOverlayPage = !isPrimaryOcrLayer && s.visibleGlyphs >= MIN_VISIBLE_GLYPHS;
     if (isOverlayPage && families) {
-      for (const [id, rec] of s.fonts) if (rec.hidden && !rec.visible) families.add(fontFamily(nameOf(id)));
+      for (const [id, rec] of s.fonts) {
+        if (rec.hidden && !rec.visible && !isOcrFont(id) &&
+          (s.visibleGlyphs >= MIN_LEARN_VISIBLE_GLYPHS || isNotesAppFont(id))) {
+          families.add(fontFamily(nameOf(id)));
+        }
+      }
     }
-    const knownOverlay = (id) => Boolean(families && families.has(fontFamily(nameOf(id))));
     if (!isOverlayPage && !items.some((it) => it && it.fontName && knownOverlay(it.fontName))) return items;
     return items.map((it) => {
       if (!it || typeof it.str !== 'string' || !it.fontName) return it;
+      if (isOcrFont(it.fontName)) return it;
       const rec = s.fonts.get(it.fontName);
       if (!rec || !rec.hidden) return it;
       if (!isOverlayPage && !knownOverlay(it.fontName)) return it;
@@ -141,7 +168,7 @@
     });
   }
 
-  PDFStudy.invisibleText = { survey, markItems, fontFamily, INVISIBLE_MODES, MIN_VISIBLE_GLYPHS };
+  PDFStudy.invisibleText = { survey, markItems, fontFamily, INVISIBLE_MODES, MIN_VISIBLE_GLYPHS, OCR_FONT_RE };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = PDFStudy.invisibleText;
   }

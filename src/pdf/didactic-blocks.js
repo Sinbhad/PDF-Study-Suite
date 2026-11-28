@@ -224,7 +224,7 @@
     }
   }
 
-  const CURRENCY_PREFIX_RE = /^\$(\s*\d[\d,]*(?:\.\d+)?)(?=$|[\s,;:)!?.”’"'—–\-/]|\.(?![A-Za-z0-9$]))/;
+  const CURRENCY_PREFIX_RE = /^\$(\s*\d[\d,]*(?:\.\d+)?)(?=$|[\s,;:)!?.”’"'—–\-/+\]%]|[kKmMbB]\b|\.(?![A-Za-z0-9$]))/;
 
   function isLiteralCurrencyAt(s, i) {
     if (i > 0 && s[i - 1] === '\\') return false;
@@ -235,7 +235,28 @@
     const afterNext = s[nextDollar + 1] || '';
     if (/^\s/.test(inner)) return true;
     if (/[\s+\-−×÷/=<>≤≥≠≈—–,(]$/.test(inner)) return true;
-    if (/^[A-Za-z0-9]/.test(afterNext)) return true;
+    if (/^[A-Za-z0-9\\]/.test(afterNext)) return true;
+    return false;
+  }
+
+  /** True when `text` contains a real `$...$` / `$$...$$` math span (ignoring literal prose currency like `$12.80`). */
+  function hasMathSpan(text) {
+    const s = String(text || '');
+    if (!s.includes('$')) return false;
+    for (let i = 0; i < s.length;) {
+      if (s[i] !== '$') { i += 1; continue; }
+      if (i > 0 && s[i - 1] === '\\') { i += 1; continue; }
+      if (s[i + 1] === '$') {
+        const close = s.indexOf('$$', i + 2);
+        if (close !== -1) return true;
+        i += 2;
+        continue;
+      }
+      if (isLiteralCurrencyAt(s, i)) { i += 1; continue; }
+      const close = s.indexOf('$', i + 1);
+      if (close !== -1) return true;
+      i += 1;
+    }
     return false;
   }
 
@@ -281,7 +302,14 @@
   function finalize(block, cleanText) {
     if (!block || !block.bodyLines.length) return null;
     const NL = String.fromCharCode(10);
-    const joined = block.bodyLines.map((l, i) => (i ? (block.breaks[i] ? NL : ' ') : '') + l).join('');
+    const sl = getLines();
+    let joined = '';
+    block.bodyLines.forEach((l, i) => {
+      if (!i) { joined = l; return; }
+      if (block.breaks[i]) { joined += NL + l; return; }
+      const mended = sl && sl.joinHyphenated ? sl.joinHyphenated(joined, l) : null;
+      joined = mended !== null ? mended : `${joined} ${l}`;
+    });
     // Words the formula builder wrapped in math ("$Ais a$") leave it here as they do in the running text.
     const prose = (PDFStudy.mathProse || (typeof require === 'function' ? require('./math-prose.js') : null));
     const body = joined.split(NL)
@@ -333,6 +361,8 @@
     add,
     finalize,
     unwrapProseSafe,
+    isLiteralCurrencyAt,
+    hasMathSpan,
     MAX_BODY_LINES,
   };
   if (typeof module !== 'undefined' && module.exports) {

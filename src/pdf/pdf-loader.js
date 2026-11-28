@@ -47,7 +47,11 @@
       const allItems = fd && opList && fd.refineItems ? fd.refineItems(page, marked, opList, lib.OPS) : marked;
       const rules = pr && opList ? pr.extractRules(opList, lib.OPS, viewport.viewBox) : [];
       const lineOpts = { fontNames, decoders, rules, viewBox: viewport.viewBox };
-      const lines = reconstructLines(allItems.filter((it) => !(it && it.isAnnotation)), textContent.styles, viewport.width, viewport.height, lineOpts);
+      const isUnrecoverable = (it) => Boolean(it && !it.__recovered && decoders && decoders.get(it.fontName) && decoders.get(it.fontName).unrecoverable);
+      const mainItems = allItems.filter((it) => !(it && it.isAnnotation));
+      const readableItems = mainItems.filter((it) => !isUnrecoverable(it));
+      const unreadableText = readableItems.length < mainItems.length;
+      const lines = reconstructLines(readableItems, textContent.styles, viewport.width, viewport.height, lineOpts);
       const annotationItems = allItems.filter((it) => it && it.isAnnotation);
       const annotations = annotationItems.length
         ? annotationLines(reconstructLines(annotationItems, textContent.styles, viewport.width, viewport.height, lineOpts), pageNum)
@@ -56,6 +60,7 @@
       const pageObj = {
         pageNumber: pageNum, width: viewport.width, height: viewport.height,
         aspectRatio: viewport.width / Math.max(1, viewport.height), lines, wordCount, annotations,
+        ...(unreadableText ? { unreadableText: true } : {}),
       };
       // line.kind: caption / folio / url / objective / biography / code (line-kinds.js)
       const lk = mod('lineKinds', './line-kinds.js');

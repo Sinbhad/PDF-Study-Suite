@@ -29,13 +29,18 @@
     return groups;
   }
 
-  /** Joins a note's rows, mending "contribu-" + "tions" wraps. */
+  const getLines = () => PDFStudy.scopeLines || (typeof require === 'function' ? require('./scope-lines.js') : null);
+
+  /** Joins a note's rows, mending "contribu-" + "tions" wraps while keeping compound hyphens ("second-degree"). */
   function noteText(group) {
+    const sl = getLines();
     let out = '';
     for (const r of group) {
       const t = String(r.raw || '').replace(/\*\*/g, '').trim();
       if (!t) continue;
-      if (/[a-z]-$/.test(out) && /^[a-z]/.test(t)) out = out.slice(0, -1) + t;
+      const joined = out && sl && sl.joinHyphenated ? sl.joinHyphenated(out, t) : null;
+      if (joined !== null) out = joined;
+      else if (/[a-z][-‐‑]$/.test(out) && /^[a-z]/.test(t)) out = out.slice(0, -1) + t;
       else out = out ? `${out} ${t}` : t;
     }
     return out.replace(/\s+/g, ' ').trim();

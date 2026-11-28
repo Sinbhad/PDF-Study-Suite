@@ -14,8 +14,12 @@ globalThis.window = globalThis;
 globalThis.pdfjsLib = require(path.join(ROOT, 'vendor/pdf.min.js'));
 globalThis.pdfjsWorker = require(path.join(ROOT, 'vendor/pdf.worker.min.js'));
 ['span-format', 'math-glyphs', 'math-tex', 'font-decoder', 'page-rules', 'math-line', 'formula-builder', 'column-layout',
-  'line-builder', 'invisible-text', 'line-kinds', 'page-kind', 'pdf-loader', 'slide-lines', 'slide-reveal', 'slide-extractor']
+  'line-builder', 'invisible-text', 'line-kinds', 'page-kind', 'ink-geometry', 'ink-detect', 'ink-summary', 'pdf-loader',
+  'slide-lines', 'slide-reveal', 'slide-extractor']
   .forEach((m) => require(path.join(ROOT, `src/pdf/${m}.js`)));
+require(path.join(ROOT, 'src/ui/doc-verdict.js'));
+require(path.join(ROOT, 'src/ui/study-views.js'));
+require(path.join(ROOT, 'src/ui/study-states.js'));
 const P = globalThis.PDFStudy;
 
 const results = [];
@@ -86,6 +90,72 @@ const plainSlide = [text('F2', 36, 80, 470, 'Leptospira Overview'), text('F1', 2
   const parsedScan = await P.pdfLoader.loadPdfDocument(scan.buffer.slice(scan.byteOffset, scan.byteOffset + scan.byteLength), () => {});
   const sp = parsedScan.pages[0];
   check('scanned page OCR layer (all text invisible, other font family) stays page text', sp.lines.length === 2 && sp.annotations.length === 0, lineText(sp));
+
+  // Searchable Tr=3 OCR PDF that ALSO has a small visible header/footer ("Page 1 of 20"): OCR layer stays content on all pages
+  const ocrWithHeader1 = [
+    text('F1', 10, 72, 520, 'Page 1 of 20', 0),
+    text('F1', 12, 72, 460, 'Cellular respiration converts glucose and oxygen into usable chemical energy in living cells.', 3),
+    text('F1', 12, 72, 440, 'Glycolysis breaks down each glucose molecule into two pyruvate molecules inside the cytosol.', 3),
+  ].join('\n');
+  const ocrWithHeader2 = [
+    text('F1', 12, 72, 460, 'Oxidative phosphorylation takes place across the inner mitochondrial membrane.', 3),
+  ].join('\n');
+  const ocrPdf = buildPdf([{ ops: ocrWithHeader1 }, { ops: ocrWithHeader2 }]);
+  const parsedOcr = await P.pdfLoader.loadPdfDocument(ocrPdf.buffer.slice(ocrPdf.byteOffset, ocrPdf.byteOffset + ocrPdf.byteLength), () => {});
+  check('searchable Tr=3 OCR layer with visible running header stays page content and does not poison page 2',
+    /Cellular respiration/.test(lineText(parsedOcr.pages[0])) && parsedOcr.pages[0].annotations.length === 0 &&
+    /Oxidative phosphorylation/.test(lineText(parsedOcr.pages[1])) && parsedOcr.pages[1].annotations.length === 0,
+    `${lineText(parsedOcr.pages[0])} || ${lineText(parsedOcr.pages[1])}`);
+
+  // Explicit GlyphLessFont OCR text stays content even alongside visible title text
+  const glyphLessWithTitle = [
+    text('F2', 20, 72, 500, 'Chapter 1 Overview of Thermodynamics', 0),
+    text('F4', 12, 72, 450, 'Entropy measures microscopic disorder in an isolated system.', 3),
+  ].join('\n');
+  const glPdf = buildPdf([{ ops: glyphLessWithTitle }]);
+  const parsedGl = await P.pdfLoader.loadPdfDocument(glPdf.buffer.slice(glPdf.byteOffset, glPdf.byteOffset + glPdf.byteLength), () => {});
+  check('explicit OCR font (GlyphLessFont) stays page content even beside visible heading',
+    /Entropy measures/.test(lineText(parsedGl.pages[0])) && parsedGl.pages[0].annotations.length === 0, lineText(parsedGl.pages[0]));
+
+  // Custom encoding with missing ToUnicode + glyph names (differences / uniXXXX / ligatures) recovers readable text
+  const fakeFont = {
+    name: 'ABCDEF+CustomText',
+    differences: { 1: 'T', 2: 'h', 3: 'e', 4: 'space', 5: 'fi', 6: 'n', 7: 'a', 8: 'l', 9: 'zero', 10: 'uni0041' },
+  };
+  const fakePage = { commonObjs: { has: (id) => id === 'fCustom', get: (id) => (id === 'fCustom' ? fakeFont : null) } };
+  const customItems = [{ str: '\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0004\u0009\u000a', fontName: 'fCustom' }];
+  const customDec = P.fontDecoder.buildDecoders(fakePage, customItems, new Map([['fCustom', 'ABCDEF+CustomText']]), null, null).get('fCustom');
+  check('custom font missing ToUnicode recovers text from Adobe glyph names, ligatures, and uniXXXX',
+    customDec && !customDec.unrecoverable && customDec.decode(customItems[0].str) === 'The final 0A',
+    customDec && customDec.decode(customItems[0].str));
+
+  // Constant-offset shifted ASCII (+29 CID shift) recovers clean English prose
+  const plainSentence = 'The limit of a function describes the value it approaches near a point.';
+  const shifted29 = [...plainSentence].map((ch) => String.fromCharCode(ch.charCodeAt(0) - 29)).join('');
+  const shiftItems = [{ str: shifted29, fontName: 'fShift' }];
+  const shiftDec = P.fontDecoder.buildDecoders(null, shiftItems, new Map([['fShift', 'ABCDEF+ArialMT']]), null, null).get('fShift');
+  check('constant-offset shifted CID encoding (+29) recovers exact English text',
+    shiftDec && !shiftDec.unrecoverable && shiftDec.decode(shifted29) === plainSentence,
+    shiftDec && shiftDec.decode(shifted29));
+
+  // Unrecoverable gibberish font is quarantined -> page.lines empty, ink.reason === 'no-text' -> studyStates shows pictures, never blank or garbage quiz
+  const gibStr = '!#$%&* ^&*#@! @#$%^& *&^%$# !@#$%^ &*()_+ !#$%&*';
+  const gibPdf = buildPdf([{ ops: [text('F1', 12, 72, 460, gibStr.replace(/[()\\]/g, '#')), text('F1', 12, 72, 440, '%^&*!# @#$%^& !@#$%* ^&*!@# $%^&*!'), text('F1', 12, 72, 420, '!#$%&* ^&*#@! @#$%^& *&^%$# !@#$%^'), text('F1', 12, 72, 400, '%^&*!# @#$%^& !@#$%* ^&*!@# $%^&*!'), text('F1', 12, 72, 380, '!#$%&* ^&*#@! @#$%^& *&^%$# !@#$%^')].join('\n') }]);
+  const parsedGib = await P.pdfLoader.loadPdfDocument(gibPdf.buffer.slice(gibPdf.byteOffset, gibPdf.byteOffset + gibPdf.byteLength), () => {});
+  const gp = parsedGib.pages[0];
+  const gibVerdict = P.docVerdict.documentVerdict(parsedGib);
+  const gibState = P.studyStates.deadEnd({ parsedPdf: parsedGib, verdict: gibVerdict, selectedScope: { startPage: 1, endPage: 1 }, activeMode: 'book' });
+  check('unrecoverable gibberish text layer is quarantined and hits honest pictures empty state (never blank or garbage)',
+    gp.lines.length === 0 && gp.ink && gp.ink.reason === 'no-text' && gp.ink.needsRecognition === true &&
+    gibVerdict.kind === 'pictures' && gibState && gibState.kind === 'pictures',
+    JSON.stringify({ lines: gp.lines.length, ink: gp.ink, verdict: gibVerdict, state: gibState && gibState.kind }));
+
+  // True blank PDF still hits blank-document state
+  const blankPdf = buildPdf([{ ops: '' }]);
+  const parsedBlank = await P.pdfLoader.loadPdfDocument(blankPdf.buffer.slice(blankPdf.byteOffset, blankPdf.byteOffset + blankPdf.byteLength), () => {});
+  check('true blank PDF still hits blank verdict and blank-document state',
+    parsedBlank.pages[0].ink.reason === 'blank' && P.docVerdict.documentVerdict(parsedBlank).kind === 'blank',
+    JSON.stringify(parsedBlank.pages[0].ink));
 
   const report = results.map((r) => `${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok || !r.detail ? '' : `  (${r.detail})`}`);
   const passed = results.every((r) => r.ok);
