@@ -76,16 +76,19 @@
     return formatPagesToScope(pages, startPage, cappedEnd, parsedPdf);
   }
 
-  async function extractScopeTextAsync(parsedPdf, startPage, endPage, onProgress) {
+  const MAX_ASYNC_SCOPE_PAGES = 25;
+
+  async function extractScopeTextAsync(parsedPdf, startPage, endPage, onProgress, opts) {
     // Cap single study scope to 25 pages so even clicking a 60-page chapter stays fast (<1s)
-    const cappedEnd = Math.min(endPage, startPage + 24);
+    const cappedEnd = Math.min(endPage, startPage + MAX_ASYNC_SCOPE_PAGES - 1);
     let pages = [];
     if (parsedPdf && parsedPdf.pdfDoc && PDFStudy.pdfLoader && PDFStudy.pdfLoader.ensurePagesLoaded) {
       pages = await PDFStudy.pdfLoader.ensurePagesLoaded(
         parsedPdf,
         startPage,
         cappedEnd,
-        onProgress
+        onProgress,
+        opts
       );
     } else {
       pages = ((parsedPdf && parsedPdf.pages) || []).filter(
@@ -96,6 +99,7 @@
   }
 
   PDFStudy.scopeBuilder = {
+    MAX_ASYNC_SCOPE_PAGES,
     formatPagesToScope,
     extractScopeText,
     extractScopeTextAsync,

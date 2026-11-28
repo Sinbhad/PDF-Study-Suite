@@ -42,12 +42,20 @@
       canvas.classList.remove('hidden');
       fallbackEl.classList.add('hidden');
       canvas.style.maxWidth = scale > 1.31 ? 'none' : '100%'; // fit the pane until the reader zooms in
-      await PDFStudy.pdfLoader.renderPageToCanvas(
-        appState.parsedPdf.pdfDoc,
-        pageNum,
-        canvas,
-        scale
-      );
+      try {
+        await PDFStudy.pdfLoader.renderPageToCanvas(
+          appState.parsedPdf.pdfDoc,
+          pageNum,
+          canvas,
+          scale
+        );
+      } catch (err) {
+        const msg = String((err && err.message) || err || '');
+        if (!err || err.name === 'RenderingCancelledException' || err.name === 'AbortError' || /destroyed|cancelled/i.test(msg)) return;
+        if (PDFStudy.events && PDFStudy.events.setStatus) {
+          PDFStudy.events.setStatus(`Could not display page ${pageNum}. Try another page.`, true);
+        }
+      }
     } else {
       canvas.classList.add('hidden');
       fallbackEl.classList.remove('hidden');

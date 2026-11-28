@@ -116,7 +116,11 @@ check('other files are explained', /not a PDF or a photo/.test(om.plan([f('notes
 check('password wording', /password-protected/.test(om.forError({ name: 'PasswordException', message: 'No password given' }, {})), '');
 check('damaged wording', /not a readable PDF/.test(om.forError({ name: 'InvalidPDFException', message: 'Invalid PDF structure.' }, { size: 10 })), '');
 check('too-big wording', /too big/.test(om.forError(new RangeError('Array buffer allocation failed'), { size: 10 })) && /too big/.test(om.forError(new Error('x'), { size: 2 * 1024 * 1024 * 1024 })), '');
+check('OOM QuotaExceededError & memory limit wording',
+  /too big/.test(om.forError({ name: 'QuotaExceededError', message: 'memory quota' }, { size: 65 * 1024 * 1024 })) &&
+  /too big/.test(om.forError(new Error('Cannot allocate buffer'), { size: 70 * 1024 * 1024 })), '');
 check('empty file wording', /empty/.test(om.forError(new Error('x'), { size: 0 })), '');
+check('empty file wording from message', /empty/.test(om.forError(new Error('The PDF file is empty (0 bytes)'), {})), '');
 const all = [om.forError(new Error('boom'), {}), om.forImageError('p.jpg'), om.plan([f('a.gif')]).problem].join(' ');
 check('no jargon in messages', !/OCR|text layer|xref|exception/i.test(all.replace('(boom)', '')), all);
 

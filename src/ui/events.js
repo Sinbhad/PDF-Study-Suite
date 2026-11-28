@@ -29,10 +29,7 @@
 
   async function larsonAvailable() {
     try {
-      // The dev server only answers GET for this path, so cancel the body after the headers.
-      const ctrl = new AbortController();
-      const resp = await fetch('/local-larson.pdf', { signal: ctrl.signal });
-      ctrl.abort();
+      const resp = await fetch('/local-larson.pdf?probe=1');
       return resp.status === 200;
     } catch (_e) {
       return false;
@@ -40,20 +37,23 @@
   }
 
   async function tryLoadLocalLarson() {
-    try {
-      setStatus('Fetching Larson Calculus from local disk…');
-      const resp = await fetch('/local-larson.pdf');
-      if (!resp.ok) throw new Error('not found');
-      return await PDFStudy.fileOpen.openBuffer(LARSON_NAME, await resp.arrayBuffer(), {});
-    } catch (_e) {
-      setStatus("Couldn't find the Larson PDF on this computer. Choose it with Open PDF instead.", true);
-      return false;
-    }
+    return PDFStudy.fileOpen.openUrl(LARSON_NAME, '/local-larson.pdf', {
+      notFound: "Couldn't find the Larson PDF on this computer. Choose it with Open PDF instead.",
+    });
   }
 
   function loadDemo(name, build) {
+    if (PDFStudy.loading.isBusy()) {
+      setStatus('Still working. Press Cancel to stop, then try again.');
+      return;
+    }
     PDFStudy.fileOpen.clearError();
-    PDFStudy.main.processLoadedDocument(name, build());
+    Promise.resolve()
+      .then(() => PDFStudy.main.processLoadedDocument(name, build()))
+      .catch((err) => {
+        PDFStudy.loading.end();
+        PDFStudy.fileOpen.showError(PDFStudy.openMessages.forError(err, {}));
+      });
   }
 
   /**

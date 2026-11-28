@@ -95,26 +95,37 @@
    * tell an empty export from scanned pages. A typed document never gets here, and a scanned book stops
    * after SURVEY_STOP_INK_PAGES pages, so a 1,377-page textbook is not walked.
    */
-  async function surveyIfTextless(parsedPdf, OPS) {
+  async function surveyIfTextless(parsedPdf, OPS, opts) {
     if (!parsedPdf || !parsedPdf.isLazy || !parsedPdf.pdfDoc || !OPS) return null;
+    const signal = opts && opts.signal;
+    if (signal && signal.aborted) return null;
     const sampled = summarise(parsedPdf);
     if (sampled.typed + sampled.mixed > 0 || sampled.needsReading >= SURVEY_STOP_INK_PAGES) return null;
     const survey = (parsedPdf.inkSurvey = parsedPdf.inkSurvey || new Map());
+    const scheduler = mod('pageScheduler', './page-scheduler.js');
+    const yieldTask = () => (scheduler && scheduler.nextTask ? scheduler.nextTask() : Promise.resolve());
     let inkPages = sampled.needsReading;
     for (let n = 1; n <= parsedPdf.numPages; n++) {
+      if (signal && signal.aborted) return null;
       if (parsedPdf.pageCache.has(n) || survey.has(n)) continue;
       let cls = null;
       try {
         const page = await parsedPdf.pdfDoc.getPage(n);
+        if (signal && signal.aborted) {
+          if (page && page.cleanup) page.cleanup();
+          return null;
+        }
         cls = classFromStats(inkDetect().opStats(await page.getOperatorList(), OPS));
         if (page.cleanup) page.cleanup();
       } catch (_err) {
         cls = null; // an unreadable page is left unknown
       }
+      if (signal && signal.aborted) return null;
       if (!cls) continue;
       survey.set(n, cls);
       if (cls === 'needsReading') inkPages += 1;
       if (cls === 'typed' || inkPages >= SURVEY_STOP_INK_PAGES) break;
+      await yieldTask();
     }
     return survey;
   }

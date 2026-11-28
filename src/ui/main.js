@@ -35,14 +35,26 @@
   const noMaterials = () => ({ summary: null, flashcards: [], quiz: [], test: null });
   const AVAILABILITY_WAIT_MS = 1500;
 
+  /** Releases a replaced or closed PDF.js document, its Web Worker, and any helper lanes. */
+  function destroyParsedPdf(parsed) {
+    const doc = parsed && parsed.pdfDoc;
+    if (doc && typeof doc.destroy === 'function') {
+      Promise.resolve().then(() => doc.destroy()).catch(() => {});
+    }
+  }
+
   async function processLoadedDocument(docName, parsedPdf) {
     // a file opened in the page's first moments: wait (briefly) until it is known whether pictures can be read
     if (PDFStudy.hwAvailability && PDFStudy.hwAvailability.settled) await PDFStudy.hwAvailability.settled(AVAILABILITY_WAIT_MS);
     PDFStudy.buildRun.abort();
+    const prevParsed = appState.parsedPdf;
     if (PDFStudy.hwPipeline && PDFStudy.hwPipeline.dispose) PDFStudy.hwPipeline.dispose();
     if (PDFStudy.hwReview) {
       PDFStudy.hwReview.close();
       PDFStudy.hwReview.syncNotice(null);
+    }
+    if (prevParsed && prevParsed !== parsedPdf && (!parsedPdf || prevParsed.pdfDoc !== parsedPdf.pdfDoc)) {
+      destroyParsedPdf(prevParsed);
     }
     appState.docName = docName;
     appState.parsedPdf = parsedPdf;
@@ -107,7 +119,9 @@
   /** Back to the start screen (used when a file opened but could not be worked through). */
   function closeDocument() {
     PDFStudy.buildRun.abort();
+    const prevParsed = appState.parsedPdf;
     appState.parsedPdf = null;
+    destroyParsedPdf(prevParsed);
     appState.docName = '';
     appState.verdict = null;
     appState.generated = noMaterials();

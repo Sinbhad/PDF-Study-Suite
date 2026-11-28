@@ -46,7 +46,20 @@ class StudySuiteHandler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/local-larson.pdf":
+        path_only, _, query = self.path.partition("?")
+        if path_only == "/local-larson.pdf":
+            if "probe=1" in query.split("&"):
+                if os.path.exists(LARSON_PATH):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+                else:
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                return
             if os.path.exists(LARSON_PATH):
                 file_size = os.path.getsize(LARSON_PATH)
                 self.send_response(200)

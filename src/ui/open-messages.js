@@ -50,11 +50,18 @@
     const name = String((err && err.name) || '');
     const why = String((err && err.message) || err || '');
     const size = (info && info.size) || 0;
-    if (info && info.size === 0) return 'That file is empty. Download or export it again, then try once more.';
+    if ((info && info.size === 0) || /\b(?:empty pdf|0 bytes|zero bytes)\b/i.test(why)) {
+      return 'That file is empty. Download or export it again, then try once more.';
+    }
     if (name === 'PasswordException' || /password/i.test(why)) {
       return 'That PDF is password-protected. Open it in your PDF reader, save or print it as a new PDF without the password, then open that copy.';
     }
-    if (name === 'RangeError' || /out of memory|allocation|array buffer|invalid array length|invalid typed array/i.test(why) || size > HUGE_BYTES) {
+    if (
+      name === 'RangeError' ||
+      name === 'QuotaExceededError' ||
+      /out of memory|memory limit|cannot allocate|allocation|array buffer|invalid array length|invalid typed array/i.test(why) ||
+      size > HUGE_BYTES
+    ) {
       return 'That file is too big for this browser to open. Split it into smaller PDFs (one chapter each works well) and open one of them.';
     }
     if (name === 'NotReadableError' || name === 'NotFoundError') {

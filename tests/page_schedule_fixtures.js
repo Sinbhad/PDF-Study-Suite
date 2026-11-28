@@ -317,6 +317,261 @@ async function renderCancellationTests() {
   await slow1;
   check('renderPageToCanvas skips rendering stale page superseded during getPage()',
     rendered2.join(',') === '2', rendered2.join(','));
+
+  // Destroyed document during render resolves cleanly (no unhandled rejection)
+  const destroyedDoc = {
+    _transport: { destroyed: true },
+    async getPage() { throw new Error('Transport destroyed'); },
+  };
+  let destroyThrew = false;
+  try {
+    await P.pdfLoader.renderPageToCanvas(destroyedDoc, 1, canvas, 1);
+  } catch (_e) {
+    destroyThrew = true;
+  }
+  check('renderPageToCanvas swallows destroyed-transport errors cleanly', !destroyThrew);
+}
+
+async function reliabilityAndCancelTests() {
+  loadPdfModules();
+  const prevLib = globalThis.pdfjsLib;
+  const prevNav = globalThis.navigator;
+  const prevStore = P.docStore;
+  P.docStore = null;
+
+  try {
+    // 1. 80 MB MAX_HELPER_BYTES cap, OOM fallback, and low-RAM guard in scheduler.begin()
+    globalThis.pdfjsLib = { OPS: {}, GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve(null) }) };
+    let slicedOverCap = false;
+    const overCapBuf = {
+      byteLength: scheduler.MAX_HELPER_BYTES + 1,
+      slice() { slicedOverCap = true; return new ArrayBuffer(0); },
+    };
+    const tokOver = scheduler.begin(overCapBuf);
+    check('begin() skips spare copy above 80 MB MAX_HELPER_BYTES without slicing',
+      tokOver.spare === null && tokOver.byteLength === scheduler.MAX_HELPER_BYTES + 1 && !slicedOverCap);
+
+    const oomBuf = {
+      byteLength: 70 * 1024 * 1024,
+      slice() { throw new RangeError('Array buffer allocation failed'); },
+    };
+    const tokOom = scheduler.begin(oomBuf);
+    check('begin() degrades gracefully to spare: null on RangeError OOM copy',
+      tokOom.spare === null && tokOom.byteLength === 70 * 1024 * 1024);
+
+    // Low-RAM (<4 GB) skips spare copy for >25 MB files
+    Object.defineProperty(globalThis, 'navigator', { value: { deviceMemory: 2, hardwareConcurrency: 4 }, configurable: true });
+    let slicedLowRam = false;
+    const tokLowRam = scheduler.begin({
+      byteLength: 65 * 1024 * 1024,
+      slice() { slicedLowRam = true; return new ArrayBuffer(0); },
+    });
+    check('begin() skips spare copy for 65 MB file on <4 GB RAM device', tokLowRam.spare === null && !slicedLowRam);
+    Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+
+    // 70 MB textbook stays within 160 MB HELPER_BYTES_BUDGET (spare + fastDoc = 140 MB -> 0 extra helpers)
+    const affordable70MB = Math.max(0, Math.floor(scheduler.HELPER_BYTES_BUDGET / (70 * 1024 * 1024)) - 2);
+    check('70 MB textbook budgets 0 extra helpers beyond spare + fastDoc (<=160 MB)', affordable70MB === 0);
+
+    // 2. Destroying main pdfDoc immediately destroys a still-pending helper PDFDocumentLoadingTask
+    let helperTaskDestroyed = 0;
+    let releaseHelper = null;
+    globalThis.pdfjsLib = {
+      OPS: {},
+      GlobalWorkerOptions: {},
+      getDocument() {
+        return {
+          promise: new Promise((res) => { releaseHelper = res; }),
+          destroy() { helperTaskDestroyed++; },
+        };
+      },
+    };
+    const mainDoc = { numPages: 10, fingerprints: ['pending-helper', null], destroy() {} };
+    scheduler.attach(mainDoc, scheduler.begin(new ArrayBuffer(16)));
+    const pendingPage = scheduler.schedule(mainDoc, [1], async () => ({ pageNumber: 1, lines: [], wordCount: 0 }));
+    await tick();
+    await tick();
+    mainDoc.destroy();
+    const pendingOutcome = await pendingPage[0].then(() => 'ok', (e) => e && e.name);
+    if (releaseHelper) releaseHelper(null);
+    check('pdfDoc.destroy() immediately destroys in-flight helper loadingTask and settles queued waiter',
+      helperTaskDestroyed === 1 && pendingOutcome === 'AbortError', `${helperTaskDestroyed}:${pendingOutcome}`);
+
+    // 3. schedule(..., { signal }) dequeues unstarted pages without breaking a shared active waiter
+    globalThis.pdfjsLib = { OPS: {}, GlobalWorkerOptions: {} }; // main doc only, deterministic 1-by-1 queue
+    const cancelDoc = { numPages: 10, fingerprints: ['cancel-q', null], destroy() {} };
+    scheduler.attach(cancelDoc, { byteLength: 16, spare: null });
+    const parsedLog = [];
+    let releaseP1 = null;
+    const slowParser = async (_d, n) => {
+      parsedLog.push(n);
+      if (n === 1) await new Promise((r) => { releaseP1 = r; });
+      return { pageNumber: n, lines: [{ text: `p${n}` }], wordCount: 1 };
+    };
+    const ctrlA = new AbortController();
+    const ctrlB = new AbortController();
+    const batchA = scheduler.schedule(cancelDoc, [1, 2, 3, 4], slowParser, { signal: ctrlA.signal });
+    const batchB = scheduler.schedule(cancelDoc, [2], slowParser, { signal: ctrlB.signal });
+    await tick();
+    await tick();
+    ctrlA.abort();
+    if (releaseP1) releaseP1();
+    const outcomesA = await Promise.all(batchA.map((p) => p.then(() => 'ok', (e) => e && e.name)));
+    const page2FromB = await batchB[0];
+    check('schedule() abort rejects caller A with AbortError, skips unshared pages 3 & 4, and keeps shared page 2 for caller B',
+      outcomesA.every((o) => o === 'AbortError') &&
+      page2FromB && page2FromB.pageNumber === 2 &&
+      !parsedLog.includes(3) && !parsedLog.includes(4) &&
+      parsedLog.filter((n) => n === 2).length === 1,
+      `outcomes=${outcomesA.join(',')} log=${parsedLog.join(',')}`);
+
+    // 4. loadPdfDocument(..., { signal }) aborts loadingTask mid-open and clears spare copy
+    let loadTaskDestroyed = 0;
+    let sawUseWorkerFetchFalse = false;
+    let rejectLoad = null;
+    globalThis.pdfjsLib = {
+      OPS: {},
+      GlobalWorkerOptions: {},
+      getDocument(opts) {
+        if (opts && opts.useWorkerFetch === false) sawUseWorkerFetchFalse = true;
+        return {
+          promise: new Promise((_res, rej) => { rejectLoad = rej; }),
+          destroy() {
+            loadTaskDestroyed++;
+            if (rejectLoad) rejectLoad(new Error('Loading aborted'));
+          },
+        };
+      },
+    };
+    const openCtrl = new AbortController();
+    const openPromise = P.pdfLoader.loadPdfDocument(new ArrayBuffer(32), () => {}, { signal: openCtrl.signal });
+    openCtrl.abort();
+    const openErr = await openPromise.then(() => null, (e) => e);
+    check('loadPdfDocument() passes useWorkerFetch: false and aborts loadingTask immediately on signal',
+      sawUseWorkerFetchFalse && loadTaskDestroyed === 1 && openErr && openErr.name === 'AbortError',
+      `${sawUseWorkerFetchFalse}:${loadTaskDestroyed}:${openErr && openErr.name}`);
+
+    // 5. Large lazy textbook (>35 pages): 12 samples, main-doc page.cleanup(), mid-open cancel destroys pdfDoc,
+    //    and ensurePagesLoaded(..., { signal }) cancels mid-scope cleanly
+    let bookDestroyed = 0;
+    let bookCleanups = 0;
+    const bookPagesRead = [];
+    const makeLazyBookDoc = (numPages, slowPage) => ({
+      numPages,
+      fingerprints: ['lazy-book-60', null],
+      async getOutline() { return []; },
+      async getPageLabels() { return null; },
+      async getPage(n) {
+        bookPagesRead.push(n);
+        if (slowPage && n === slowPage) await tick();
+        return {
+          pageNumber: n,
+          commonObjs: { has: () => true, get: () => ({ name: 'Helvetica' }) },
+          getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale, viewBox: [0, 0, 612, 792], transform: [1, 0, 0, -1, 0, 792] }),
+          getTextContent: async () => ({ items: [{ str: 'Calculus theorem definition limit continuous function derivative integral proof example', transform: [12, 0, 0, 12, 72, 700], width: 300, height: 12, fontName: 'F1' }], styles: {} }),
+          getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+          getAnnotations: async () => [],
+          cleanup() { bookCleanups++; },
+        };
+      },
+      destroy() { bookDestroyed++; },
+    });
+    globalThis.pdfjsLib = {
+      OPS: {},
+      GlobalWorkerOptions: {},
+      getDocument(opts) {
+        if (opts && opts.maxImageSize === 1) return { promise: Promise.reject(new Error('force main doc')) };
+        return { promise: Promise.resolve(makeLazyBookDoc(60, 0)) };
+      },
+    };
+    const parsedBook = await P.pdfLoader.loadPdfDocument(new ArrayBuffer(64), () => {});
+    check('lazy textbook (>35 pages) parses 12 samples, records byteLength, and cleans up main-doc pages',
+      parsedBook.isLazy === true && parsedBook.pages.length === 12 && parsedBook.byteLength === 64 && bookCleanups === 12,
+      `lazy=${parsedBook.isLazy} samples=${parsedBook.pages.length} bytes=${parsedBook.byteLength} cleanups=${bookCleanups}`);
+
+    // ensurePagesLoaded mid-scope cancel
+    const scopeCtrl = new AbortController();
+    const seenScopeProgress = [];
+    const scopeLoad = P.pdfLoader.ensurePagesLoaded(parsedBook, 1, 10, (_cur, _tot, pNum) => {
+      seenScopeProgress.push(pNum);
+      if (seenScopeProgress.length === 2) scopeCtrl.abort();
+    }, { signal: scopeCtrl.signal });
+    const scopeErr = await scopeLoad.then(() => null, (e) => e);
+    check('ensurePagesLoaded() stops immediately on signal abort without parsing remaining pages',
+      scopeErr && scopeErr.name === 'AbortError' && seenScopeProgress.length <= 2 && !parsedBook.pageCache.has(10),
+      `${scopeErr && scopeErr.name}:${seenScopeProgress.join(',')}`);
+    await parsedBook.pdfDoc.destroy();
+    check('destroying parsedBook.pdfDoc calls underlying destroy()', bookDestroyed === 1);
+
+    // Mid-open cancel during sample parsing destroys the newly resolved pdfDoc
+    bookDestroyed = 0;
+    const midOpenCtrl = new AbortController();
+    const midOpen = P.pdfLoader.loadPdfDocument(new ArrayBuffer(64), (cur) => {
+      if (cur === 2) midOpenCtrl.abort();
+    }, { signal: midOpenCtrl.signal });
+    const midErr = await midOpen.then(() => null, (e) => e);
+    check('cancelling loadPdfDocument() during sample parsing destroys pdfDoc and rejects with AbortError',
+      midErr && midErr.name === 'AbortError' && bookDestroyed === 1, `${midErr && midErr.name}:${bookDestroyed}`);
+
+    // 6. studyPipeline.buildMaterials caps book-mode ensurePagesLoaded at 25 pages (not full 60-page chapter)
+    const pipeline = src('ui', 'study-pipeline.js');
+    const prevLoader = P.pdfLoader;
+    const prevInputs = P.studyInputs;
+    const prevReading = P.studyReading;
+    const prevBh = P.bookHierarchy;
+    const prevSum = P.summarizer;
+    const prevFc = P.flashcardEngine;
+    const prevQuiz = P.quizEngine;
+    const prevTest = P.testEngine;
+    const ensureRanges = [];
+    P.pdfLoader = {
+      ensurePagesLoaded: async (_parsed, s, e) => { ensureRanges.push([s, e]); return []; },
+    };
+    P.studyInputs = { loadFlags: async () => {}, bookCardBlocks: () => [], excludedSources: () => [] };
+    P.studyReading = { read: async () => ({ changed: false, pending: [] }) };
+    P.bookHierarchy = {
+      extractScopeTextAsync: async (_parsed, s, e) => ({
+        text: 'A limit describes the value a function approaches.',
+        didacticBlocks: [],
+        blocks: [],
+        tables: [],
+        lines: [],
+        startPage: s,
+        endPage: Math.min(e, s + 24),
+      }),
+    };
+    P.summarizer = { summarizeText: () => ({ sentences: [], keyTerms: [], definitions: [] }) };
+    P.flashcardEngine = { extractBookFlashcards: () => [] };
+    P.quizEngine = { generateQuiz: () => [] };
+    P.testEngine = { generateTest: () => ({ sections: [], questions: [], total: 0 }) };
+    try {
+      const bookState = {
+        parsedPdf: { isLazy: true, numPages: 120, pageCache: new Map(), pages: [] },
+        activeMode: 'book',
+        selectedScope: { id: 'ch-1', title: 'Chapter 1', startPage: 1, endPage: 60 },
+        quizCount: 10,
+        quizSeed: 0,
+        generated: {},
+      };
+      await pipeline.buildMaterials(bookState, 1, 60, () => {}, {});
+      check('studyPipeline.buildMaterials caps lazy book ensurePagesLoaded to 25-page window (1..25, not 1..60)',
+        ensureRanges.length === 1 && ensureRanges[0][0] === 1 && ensureRanges[0][1] === 25,
+        JSON.stringify(ensureRanges));
+    } finally {
+      P.pdfLoader = prevLoader;
+      P.studyInputs = prevInputs;
+      P.studyReading = prevReading;
+      P.bookHierarchy = prevBh;
+      P.summarizer = prevSum;
+      P.flashcardEngine = prevFc;
+      P.quizEngine = prevQuiz;
+      P.testEngine = prevTest;
+    }
+  } finally {
+    globalThis.pdfjsLib = prevLib;
+    Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+    P.docStore = prevStore;
+  }
 }
 
 async function main() {
@@ -387,6 +642,7 @@ async function main() {
   await fastLaneTests();
   await realPdfParityTests();
   await renderCancellationTests();
+  await reliabilityAndCancelTests();
 
   console.log(`page_schedule_fixtures: ${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;

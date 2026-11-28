@@ -8,6 +8,22 @@
 
   const mod = (key, file) => PDFStudy[key] || (typeof require === 'function' ? require(file) : null);
   const lineBuilder = () => mod('lineBuilder', './line-builder.js');
+  const OUTLINE_YIELD_EVERY = 20;
+
+  function abortError() {
+    const err = new Error('Operation cancelled');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  function checkAborted(signal) {
+    if (signal && signal.aborted) throw abortError();
+  }
+
+  function destroyQuietly(target) {
+    if (!target || typeof target.destroy !== 'function') return;
+    Promise.resolve().then(() => target.destroy()).catch(() => {});
+  }
 
   function configureWorker() {
     if (root.pdfjsLib) {
@@ -83,7 +99,7 @@
       }
       return pageObj;
     } finally {
-      if (isFastLane && page && page.cleanup) page.cleanup();
+      if (page && page.cleanup) page.cleanup();
     }
   }
 
@@ -145,13 +161,17 @@
     };
   }
 
-  async function extractOutline(pdfDoc) {
+  async function extractOutline(pdfDoc, signal) {
+    checkAborted(signal);
     const rawOutline = await pdfDoc.getOutline();
+    checkAborted(signal);
     if (!rawOutline || !rawOutline.length) return [];
+    let visited = 0;
 
     async function resolveItems(items, level) {
       const nodes = [];
       for (const item of items) {
+        checkAborted(signal);
         let pageNumber = 1;
         try {
           let dest = item.dest;
@@ -164,6 +184,7 @@
         } catch (_err) {
           // Ignore malformed PDF outline destinations
         }
+        checkAborted(signal);
         const children =
           item.items && item.items.length ? await resolveItems(item.items, level + 1) : [];
         nodes.push({
@@ -172,6 +193,8 @@
           startPage: pageNumber,
           children,
         });
+        visited += 1;
+        if (visited % OUTLINE_YIELD_EVERY === 0) await nextTask();
       }
       return nodes;
     }
@@ -182,31 +205,38 @@
    * Starts parsing `numbers` (when, where and whether a page is parsed again: page-scheduler.js) and returns
    * a Map from page number to the promise of its page.
    */
-  function startParsing(pdfDoc, numbers) {
+  function startParsing(pdfDoc, numbers, opts) {
     const scheduler = mod('pageScheduler', './page-scheduler.js');
-    const pending = scheduler.schedule(pdfDoc, numbers, (laneDoc, pageNum) =>
-      parseSinglePage(laneDoc, pageNum, pdfDoc)
+    const pending = scheduler.schedule(
+      pdfDoc,
+      numbers,
+      (laneDoc, pageNum) => parseSinglePage(laneDoc, pageNum, pdfDoc),
+      opts
     );
     return new Map(numbers.map((n, i) => [n, pending[i]]));
   }
 
   const nextTask = () => mod('pageScheduler', './page-scheduler.js').nextTask();
 
-  async function ensurePagesLoaded(parsedPdf, startPage, endPage, onProgress) {
+  async function ensurePagesLoaded(parsedPdf, startPage, endPage, onProgress, opts) {
     if (!parsedPdf || !parsedPdf.pdfDoc) return parsedPdf.pages || [];
+    const signal = opts && opts.signal;
+    checkAborted(signal);
     const s = Math.max(1, startPage);
     const e = Math.min(parsedPdf.numPages, endPage);
     const total = e - s + 1;
     const result = [];
     const missing = [];
     for (let p = s; p <= e; p++) if (!parsedPdf.pageCache.has(p)) missing.push(p);
-    const parsing = startParsing(parsedPdf.pdfDoc, missing);
+    const parsing = startParsing(parsedPdf.pdfDoc, missing, signal ? { signal } : undefined);
 
     // Pages go into the cache in page order, whatever order they were parsed in
     for (let p = s; p <= e; p++) {
+      checkAborted(signal);
       if (!parsedPdf.pageCache.has(p)) {
         if (onProgress) onProgress(p - s + 1, total, p);
         const pageData = await parsing.get(p);
+        checkAborted(signal);
         if (!parsedPdf.pageCache.has(p)) parsedPdf.pageCache.set(p, pageData);
         await nextTask();
       }
@@ -215,54 +245,125 @@
     return result;
   }
 
-  async function loadPdfDocument(arrayBuffer, onProgress) {
+  async function loadPdfDocument(arrayBuffer, onProgress, opts) {
+    const signal = opts && opts.signal;
+    checkAborted(signal);
     configureWorker();
     const scheduler = mod('pageScheduler', './page-scheduler.js');
     const schedulerToken = scheduler.begin(arrayBuffer); // before PDF.js takes the bytes
-    // fontExtraProperties exposes glyph names / encodings so math fonts can be decoded correctly
-    const loadingTask = root.pdfjsLib.getDocument({ data: arrayBuffer, fontExtraProperties: true });
-    const pdfDoc = await loadingTask.promise;
-    scheduler.attach(pdfDoc, schedulerToken);
-    const numPages = pdfDoc.numPages;
-    const pageCache = new Map();
-    const outline = await extractOutline(pdfDoc);
-
-    // If small document (<= 35 pages, e.g. class slides), parse all pages immediately;
-    // If large book (> 35 pages), parse 12 evenly-spaced sample pages in <300ms!
-    const isSmallDoc = numPages <= 35;
-    const pagesToInitialParse = isSmallDoc
-      ? Array.from({ length: numPages }, (_, i) => i + 1)
-      : Array.from({ length: 12 }, (_, i) =>
-          Math.max(1, Math.min(numPages, Math.floor(((i + 0.5) * numPages) / 12)))
-        );
-
-    const pages = [];
-    const parsing = startParsing(pdfDoc, Array.from(new Set(pagesToInitialParse)));
-    for (let i = 0; i < pagesToInitialParse.length; i++) {
-      const pNum = pagesToInitialParse[i];
-      if (onProgress) onProgress(i + 1, pagesToInitialParse.length, pNum);
-      if (!pageCache.has(pNum)) {
-        pageCache.set(pNum, await parsing.get(pNum));
-        await nextTask();
+    // fontExtraProperties exposes glyph names / encodings so math fonts can be decoded correctly;
+    // useWorkerFetch: false ensures PDF.js never issues off-origin network fetches during parse
+    const loadingTask = root.pdfjsLib.getDocument({
+      data: arrayBuffer,
+      fontExtraProperties: true,
+      useWorkerFetch: false,
+    });
+    let pdfDoc = null;
+    let activeTask = loadingTask;
+    const destroyTaskOnce = () => {
+      if (!activeTask) return;
+      const t = activeTask;
+      activeTask = null;
+      destroyQuietly(t);
+    };
+    const onAbort = () => {
+      schedulerToken.spare = null;
+      if (pdfDoc) {
+        const doc = pdfDoc;
+        pdfDoc = null;
+        activeTask = null;
+        destroyQuietly(doc);
+      } else {
+        destroyTaskOnce();
       }
-      pages.push(pageCache.get(pNum));
-    }
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-    // The page numbers printed in the book, when the PDF records them (printed-pages.js)
-    const pp = mod('printedPages', './printed-pages.js');
-    const pageLabels = pp ? await pp.labelsOf(pdfDoc) : null;
-    const parsed = { pdfDoc, numPages, pages, pageCache, outline, isLazy: !isSmallDoc, pageLabels };
-    // parsed.inkSummary: typed / needs reading / empty page counts, recounted as pages load (ink-summary.js)
-    const summary = mod('inkSummary', './ink-summary.js');
-    if (summary) {
-      summary.attach(parsed);
-      await summary.surveyIfTextless(parsed, (root.pdfjsLib || {}).OPS);
+    try {
+      pdfDoc = await loadingTask.promise;
+      activeTask = null;
+      if (signal && signal.aborted) {
+        const doc = pdfDoc;
+        pdfDoc = null;
+        destroyQuietly(doc);
+        throw abortError();
+      }
+      scheduler.attach(pdfDoc, schedulerToken);
+      const numPages = pdfDoc.numPages;
+      const pageCache = new Map();
+      const outline = await extractOutline(pdfDoc, signal);
+
+      // If small document (<= 35 pages, e.g. class slides), parse all pages immediately;
+      // If large book (> 35 pages), parse 12 evenly-spaced sample pages in <300ms!
+      const isSmallDoc = numPages <= 35;
+      const pagesToInitialParse = isSmallDoc
+        ? Array.from({ length: numPages }, (_, i) => i + 1)
+        : Array.from({ length: 12 }, (_, i) =>
+            Math.max(1, Math.min(numPages, Math.floor(((i + 0.5) * numPages) / 12)))
+          );
+
+      const pages = [];
+      const parsing = startParsing(pdfDoc, Array.from(new Set(pagesToInitialParse)), signal ? { signal } : undefined);
+      for (let i = 0; i < pagesToInitialParse.length; i++) {
+        checkAborted(signal);
+        const pNum = pagesToInitialParse[i];
+        if (onProgress) onProgress(i + 1, pagesToInitialParse.length, pNum);
+        if (!pageCache.has(pNum)) {
+          pageCache.set(pNum, await parsing.get(pNum));
+          checkAborted(signal);
+          await nextTask();
+        }
+        pages.push(pageCache.get(pNum));
+      }
+
+      // The page numbers printed in the book, when the PDF records them (printed-pages.js)
+      const pp = mod('printedPages', './printed-pages.js');
+      const pageLabels = pp ? await pp.labelsOf(pdfDoc) : null;
+      checkAborted(signal);
+      const parsed = {
+        pdfDoc,
+        numPages,
+        byteLength: schedulerToken.byteLength,
+        pages,
+        pageCache,
+        outline,
+        isLazy: !isSmallDoc,
+        pageLabels,
+      };
+      // parsed.inkSummary: typed / needs reading / empty page counts, recounted as pages load (ink-summary.js)
+      const summary = mod('inkSummary', './ink-summary.js');
+      if (summary) {
+        summary.attach(parsed);
+        await summary.surveyIfTextless(parsed, (root.pdfjsLib || {}).OPS, signal ? { signal } : undefined);
+      }
+      checkAborted(signal);
+      return parsed;
+    } catch (err) {
+      schedulerToken.spare = null;
+      if (pdfDoc) {
+        const doc = pdfDoc;
+        pdfDoc = null;
+        activeTask = null;
+        destroyQuietly(doc);
+      } else if (signal && signal.aborted) {
+        destroyTaskOnce();
+      }
+      if (signal && signal.aborted) throw abortError();
+      throw err;
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
-    return parsed;
   }
 
   const activeRenderTasks = new WeakMap();
   const renderSequences = new WeakMap();
+
+  function isCancelledOrDestroyed(err, pdfDoc) {
+    if (!err) return false;
+    if (err.name === 'RenderingCancelledException' || err.name === 'AbortError' || err.name === 'AbortException') return true;
+    if (pdfDoc && pdfDoc._transport && pdfDoc._transport.destroyed) return true;
+    return /worker was destroyed|transport destroyed|page was destroyed/i.test(String(err.message || ''));
+  }
 
   /** Renders one PDF page into a canvas, cancelling any overlapping render on that canvas. */
   async function renderPageToCanvas(pdfDoc, pageNumber, canvas, scale = 1.35) {
@@ -274,7 +375,13 @@
       activeRenderTasks.delete(canvas);
       try { prev.cancel(); } catch (_err) {}
     }
-    const page = await pdfDoc.getPage(pageNumber);
+    let page;
+    try {
+      page = await pdfDoc.getPage(pageNumber);
+    } catch (err) {
+      if (renderSequences.get(canvas) !== seq || isCancelledOrDestroyed(err, pdfDoc)) return;
+      throw err;
+    }
     if (renderSequences.get(canvas) !== seq) return;
     const viewport = page.getViewport({ scale });
     const ctx = canvas.getContext('2d');
@@ -285,7 +392,8 @@
     try {
       await task.promise;
     } catch (err) {
-      if (!err || err.name !== 'RenderingCancelledException') throw err;
+      if (renderSequences.get(canvas) !== seq || isCancelledOrDestroyed(err, pdfDoc)) return;
+      throw err;
     } finally {
       if (activeRenderTasks.get(canvas) === task) activeRenderTasks.delete(canvas);
     }

@@ -102,6 +102,13 @@
     return res;
   }
 
+  /** Book selections are studied one 25-page window at a time (matching scope-builder.js & scope-pager.js). */
+  function effectiveEndPage(appState, startPage, endPage) {
+    if (appState.activeMode === 'slide_deck') return endPage;
+    const cap = (PDFStudy.scopeBuilder && PDFStudy.scopeBuilder.MAX_ASYNC_SCOPE_PAGES) || 25;
+    return Math.min(endPage, startPage + cap - 1);
+  }
+
   /**
    * opts: { signal, onHandwriting, isCurrent?: () => boolean, retrySkipped?, forceHandwriting?, handwriting?, defer? }
    * Stale runs commit nothing. Resolves to { pending }: with opts.defer, the picture pages left to read after
@@ -113,16 +120,18 @@
     const parsed = appState.parsedPdf;
     const loader = PDFStudy.pdfLoader;
     const lazyLoad = Boolean(parsed && parsed.isLazy && loader && loader.ensurePagesLoaded);
+    const loadEnd = effectiveEndPage(appState, startPage, endPage);
+    const loadOpts = opts.signal ? { signal: opts.signal } : undefined;
     const done = { pending: [] };
-    // Load the selected range first: which of its pages need reading can only be judged once they are parsed
+    // Load the selected window first: which of its pages need reading can only be judged once they are parsed
     // (a large document starts with a dozen sample pages, which say nothing about the pages selected here).
     if (lazyLoad) {
-      await loader.ensurePagesLoaded(parsed, startPage, endPage, onProgress);
+      await loader.ensurePagesLoaded(parsed, startPage, loadEnd, onProgress, loadOpts);
       if (!current()) return done;
     }
     await inputs().loadFlags(appState);
     if (!current()) return done;
-    const read = await readPictures(appState, startPage, endPage, { ...opts, onPageLoad: onProgress });
+    const read = await readPictures(appState, startPage, loadEnd, { ...opts, onPageLoad: onProgress });
     if (!current()) return done;
     done.pending = read.pending;
     if (appState.activeMode === 'slide_deck') {
@@ -131,7 +140,7 @@
       return done;
     }
 
-    const scopeObj = await PDFStudy.bookHierarchy.extractScopeTextAsync(appState.parsedPdf, startPage, endPage, onProgress);
+    const scopeObj = await PDFStudy.bookHierarchy.extractScopeTextAsync(appState.parsedPdf, startPage, endPage, onProgress, loadOpts);
     if (!current()) return done;
     appState.lastScopeObj = scopeObj;
     const cs = PDFStudy.ocrCanvasScope;
@@ -156,7 +165,7 @@
    */
   function readPending(appState, opts = {}) {
     const { startPage, endPage } = appState.selectedScope;
-    return readPictures(appState, startPage, endPage, { ...opts, defer: false });
+    return readPictures(appState, startPage, effectiveEndPage(appState, startPage, endPage), { ...opts, defer: false });
   }
 
   /** Builds the scope's study material again from the pages as they now are, without starting the reader. */

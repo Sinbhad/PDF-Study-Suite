@@ -174,7 +174,7 @@
   }
 
   const extractScopeText = (pdf, s, e) => getScope().extractScopeText(pdf, s, e);
-  const extractScopeTextAsync = (pdf, s, e, cb) => getScope().extractScopeTextAsync(pdf, s, e, cb);
+  const extractScopeTextAsync = (pdf, s, e, cb, opts) => getScope().extractScopeTextAsync(pdf, s, e, cb, opts);
 
   PDFStudy.bookHierarchy = {
     extractBookHierarchy,
