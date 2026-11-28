@@ -115,6 +115,39 @@
       </article>`;
   }
 
+  const MAX_EXERCISE_LINES = 60;
+
+  /**
+   * Collapsed practice-exercises disclosure for textbook scopes (scopeObj.exerciseText).
+   * Rendered strictly in the UI layer so exercises never enter summaries, flashcards, quizzes,
+   * practice tests, or summary IR schemas.
+   */
+  function exercisesHtml(exerciseText) {
+    let raw = exerciseText;
+    if (raw === undefined) {
+      const st = PDFStudy.main && PDFStudy.main.appState;
+      if (!st || st.activeMode !== 'book' || !st.lastScopeObj) return '';
+      raw = st.lastScopeObj.exerciseText;
+    }
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    const cleaned = PDFStudy.summaryDamage && PDFStudy.summaryDamage.mend ? PDFStudy.summaryDamage.mend(text) : text;
+    const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    const shown = lines.slice(0, MAX_EXERCISE_LINES);
+    const body = SV().block(shown.join('\n'));
+    if (!body) return '';
+    const remaining = lines.length - shown.length;
+    const more = remaining > 0
+      ? `<p class="sum-note">${remaining} more exercise line${remaining === 1 ? '' : 's'} in the book. Open the Reader tab to view the full set.</p>`
+      : '';
+    const meta = `${lines.length}&nbsp;line${lines.length === 1 ? '' : 's'}`;
+    return `<section class="sec sum-exercises" aria-label="Practice exercises"><details class="sum-sec">
+        <summary class="sum-sec-head"><span class="sum-sec-title">Practice exercises in this section</span><span class="sum-sec-meta">${meta}</span></summary>
+        <div class="sum-sec-body">${body}${more}</div>
+      </details></section>`;
+  }
+
   /** emptySummary: the summary itself is empty, so the call to action only shows if there is something to offer. */
   function quizCta(emptySummary) {
     const st = PDFStudy.main && PDFStudy.main.appState;
@@ -137,10 +170,11 @@
     if (!container) return;
     const sv = SV();
     const d = data || {};
+    const exercises = exercisesHtml();
     // Canvas topics (byTopic) keep the topic-by-topic view, which shows their recognised pairs.
     const outline = d.outline && !d.byTopic ? outlineHtml(d.outline) : '';
     if (outline) {
-      container.innerHTML = sv.viewHead('Summary', scopeTitle) + outline + quizCta(false);
+      container.innerHTML = sv.viewHead('Summary', scopeTitle) + outline + exercises + quizCta(false);
       sv.bindPageJumps(container);
       PDFStudy.summaryOutline.bindTermLinks(container);
       return;
@@ -175,6 +209,7 @@
 
     container.innerHTML = sv.viewHead('Summary', scopeTitle) +
       (body || sv.whyEmpty('summary', 'Nothing to summarise here', 'Pick a section with full paragraphs of text. Headings and exercise lists do not summarise well.')) +
+      exercises +
       quizCta(!body);
     sv.bindPageJumps(container);
   }
@@ -182,6 +217,6 @@
   /** The outline view lives in summary-outline.js; re-exported here for callers of the earlier API. */
   const outlineHtml = (o) => PDFStudy.summaryOutline.outlineHtml(o);
 
-  PDFStudy.summaryView = { renderSummaryView, dblock, defList, slideHtml, outlineHtml };
+  PDFStudy.summaryView = { renderSummaryView, dblock, defList, slideHtml, outlineHtml, exercisesHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.summaryView;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -92,7 +92,11 @@
   const TERMINAL_RE = /[.!]["'”’)\]]*\s*\$*\s*$/;
 
   const stripMarks = (s) => String(s || '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
-  const words = (s) => stripMarks(s).replace(/\$[^$]*\$/g, 'X').split(/\s+/).filter(Boolean);
+  const stripMath = (s, rep = 'X') => {
+    const mt = dep('mathText', './math-text.js');
+    return mt && mt.mask ? mt.mask(String(s || '')).text.replace(/\u27E6M\d+\u27E7/g, rep) : String(s || '').replace(/\$[^$]*\$/g, rep);
+  };
+  const words = (s) => stripMath(stripMarks(s), 'X').split(/\s+/).filter(Boolean);
 
   /** Why a sentence cannot stand alone in the summary, or null when it can. */
   function rejectReason(sentence) {
@@ -118,11 +122,11 @@
     if (NUMBERED_REFERENCE_RE.test(s) || COUNTED_BACK_RE.test(s)) return 'dangling';
     if (sn && sn.isStemNoise(s)) return 'callout';
     if (GLUED_HEADING_RE.test(s) || CAPS_HEADING_RE.test(s) || GLUED_BOLD_RE.test(raw) || GLUED_LOWER_HEADING_RE.test(s) || GLUED_CAPTION_RE.test(s)) return 'glued';
-    if (IDENTIFIER_RE.test(s.replace(/\$[^$]*\$/g, ' '))) return 'identifier';
+    if (IDENTIFIER_RE.test(stripMath(s, ' '))) return 'identifier';
     if (mathDamage(raw)) return 'math';
-    const tokens = s.replace(/\$[^$]*\$/g, ' X ').split(/\s+/).filter(Boolean);
+    const tokens = stripMath(s, ' X ').split(/\s+/).filter(Boolean);
     if (tokens.filter((w) => /^[a-z][a-z'’-]*[.,;:]?$/.test(w)).length / tokens.length < MIN_PROSE_SHARE) return 'garbled';
-    if (GLUED_FRAGMENTS_RE.test(s.replace(/\$[^$]*\$/g, 'X')) || MATH_DEBRIS_RE.test(raw)) return 'glued';
+    if (GLUED_FRAGMENTS_RE.test(stripMath(s, 'X')) || MATH_DEBRIS_RE.test(raw)) return 'glued';
     if (isMangled(raw)) return 'mangled';
     if (nf && (nf.isGarbled(s) || nf.isNoise(s))) return 'garbled';
     return null;
@@ -136,8 +140,9 @@
     const raw = String(text || '');
     // Slides are not hyphenated at line ends: "Pneumonia- infection of ..." is a dash, not a split word.
     if (!opts.slide && BROKEN_WORD_RE.test(raw)) return true;
-    // Each math span is judged on its own, so the prose between "$A$ and $B$ are sets" is never read as math.
-    const spans = raw.match(/\$\$[\s\S]+?\$\$|\$[^$]+\$/g) || [];
+    // Each math span is judged on its own, so the prose between "$A$ and $B$ are sets" or "$12.80 and $15.00" is never read as math.
+    const mt = dep('mathText', './math-text.js');
+    const spans = mt && mt.mathSpans ? mt.mathSpans(raw) : (raw.match(/\$\$[\s\S]+?\$\$|\$[^$]+\$/g) || []);
     return spans.some((sp) => PROSE_IN_MATH_RE.test(sp)) || /[¿¡]/.test(raw) || /[぀-ヿ㐀-鿿가-힯]/.test(raw);
   }
 

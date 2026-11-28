@@ -510,5 +510,26 @@ check('deck-sections & outline: transition dividers and anecdote quips skip whil
   divOut.sections[0].topics[0].slides[0].bullets.some((b) => /Dry seal/.test(b.text) && b.children.some((c) => /nitrogen purge/.test(c))),
   divText);
 
+// ---------- 13. Currency-safe statement/card gates & collapsed book exercises ----------
+const cq = nlp('card-quality.js');
+check('statements: paired prose currency is kept while mangled prose-in-math still fails',
+  st.rejectReason('Between $12.80 and $15.40, the supply curve shifts rightward.') === null &&
+  !st.isMangled('Between $12.80 and $15.40, the supply curve shifts rightward.') &&
+  st.isMangled('$Apump$ is a machine that moves fluid through a pipe.'),
+  String(st.rejectReason('Between $12.80 and $15.40, the supply curve shifts rightward.')));
+check('cardQuality: prose currency and escaped \\$ math fronts pass while unbalanced $ fails',
+  cq.goodFront('Cost at $12.80') &&
+  cq.goodFront('Formula $C = \\$12.80 + x$') &&
+  !cq.goodFront('Broken $x + y'),
+  '');
+const exHtml = sumView.exercisesHtml('1. Compute the head loss for a 2-inch copper pipe.\n2. Compare gate and check valves.');
+check('summaryView: exercisesHtml renders collapsed details disclosure without open attribute',
+  /<details class="sum-sec">\s*<summary class="sum-sec-head">/.test(exHtml) &&
+  !/<details class="sum-sec" open/.test(exHtml) &&
+  exHtml.includes('Practice exercises in this section') &&
+  exHtml.includes('head loss') &&
+  sumView.exercisesHtml('   ') === '',
+  exHtml.slice(0, 220));
+
 console.log(`${failed ? 'FAIL' : 'PASS'}  summary fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -239,6 +239,29 @@
   check('book summary: derivation lines dropped, definitions[] mined, emphasised + named terms first', !bSum.sentences.some((s) => /Simplify\.|Property 2/.test(s)) && bSum.definitions[0].term === 'Indeterminate form' &&
     bSum.keyTerms[0] === 'Indeterminate form' && bSum.keyTerms.includes('Squeeze Theorem'), JSON.stringify([bSum.sentences, bSum.keyTerms, bSum.definitions]));
 
+  // 9. Currency / escaped dollar contract & TeX environment/function safety
+  const mt = S.mathText;
+  check('mathText: single and paired prose currency stay balanced and unmasked as prose',
+    mt.isBalanced('Each pump costs $12.80.') &&
+    mt.isBalanced('Between $12.80 and $15.40, demand drops.') &&
+    mt.isBalanced('Range $12.80–$15.00 for $x$ units.') &&
+    !mt.hasMath('Between $12.80 and $15.40, demand drops.') &&
+    mt.mathSpans('Range $12.80–$15.00 for $x$ units.').join('|') === '$x$',
+    JSON.stringify(mt.mathSpans('Range $12.80–$15.00 for $x$ units.')));
+  check('mathText: escaped \\$ inside math stays balanced and unsplit, unbalanced $x still fails',
+    mt.isBalanced('Total cost is $C = \\$12.80 + 2x$.') &&
+    mt.mathSpans('Total cost is $C = \\$12.80 + 2x$.')[0] === '$C = \\$12.80 + 2x$' &&
+    mt.plain('Total cost is $C = \\$12.80 + 2x$.').includes('$12.80') &&
+    !mt.isBalanced('Broken formula $x + y without closing delimiter.'),
+    JSON.stringify(mt.mathSpans('Total cost is $C = \\$12.80 + 2x$.')));
+  check('stemNoise: TeX environments, inverse trig/hyperbolic functions, and dual-currency prose pass debris gate',
+    !sn.hasExtractionDebris('The matrix $A = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$ is invertible.') &&
+    !sn.hasExtractionDebris('The piecewise function $f(x) = \\begin{cases} x & x \\ge 0 \\\\ -x & x < 0 \\end{cases}$ is continuous.') &&
+    !sn.hasExtractionDebris('The derivative of $\\arcsin x$ and $\\sinh x$ are defined on their domains.') &&
+    !sn.hasExtractionDebris('Between $12.80 and $15.40, equilibrium output rises.') &&
+    sn.hasExtractionDebris('Because $it is in 1NF and has no partial dependencies$ holds.'),
+    '');
+
   if (IS_NODE) {
     console.log(failures ? `\n${failures} STEM fixture(s) FAILED` : '\nAll STEM fixtures passed');
     process.exitCode = failures ? 1 : 0;

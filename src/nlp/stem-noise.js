@@ -207,15 +207,21 @@
   const PROSE_PAIR_RE = /\b(?:is|in|it|the|and|of|if|then|for|are)\s+(?:is|in|it|the|and|of|if|then|for|are)\b/;
   // Inside math a bare word of three letters or more that is no command ("\log") and no function name is prose
   // swallowed by the formula ("$p\oplus q(orp$", "$Sis a$"), as is a bare "is", "the" or "and".
-  const MATH_FUNCTION_RE = /^(?:sin|cos|tan|sec|csc|cot|log|ln|exp|max|min|mod|gcd|lcm|lim|det|deg|dim|ker|sup|inf|arg|sgn)$/i;
-  const MATH_TEXT_RE = /\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt|textbf|textit)\s*\{[^}]*\}/g;
+  const MATH_FUNCTION_RE = /^(?:arcsin|arccos|arctan|arcsec|arccsc|arccot|sinh|cosh|tanh|sech|csch|coth|sin|cos|tan|sec|csc|cot|log|ln|exp|max|min|mod|bmod|pmod|gcd|lcm|lim|det|deg|dim|ker|sup|inf|arg|sgn|rank|span|proj|tr|Pr)$/i;
+  const MATH_TEXT_RE = /\\(?:text|mathrm|operatorname|mathbf|mathit|mathsf|mathtt|textbf|textit|mathbb|mathcal|mathfrak|mathscr|begin|end)\s*\{[^}]*\}/g;
   function proseInMath(part) {
     const body = part.replace(MATH_TEXT_RE, ' ');
     if (PROSE_PAIR_RE.test(body) || /(?:^|[^\\A-Za-z])(?:is|are|the|and|then|where)(?![A-Za-z])/.test(body)) return true;
     return (body.match(/(?:^|[^\\A-Za-z])[A-Za-z]{3,}/g) || []).map((w) => w.replace(/^[^A-Za-z]/, '')).some((w) => !MATH_FUNCTION_RE.test(w));
   }
-  /** Prose read as math: "$it is in 1NF$", "$Sis a$": a $...$ span holds running words. */
-  const wordsInMath = (text) => String(text || '').split('$').some((part, i) => i % 2 === 1 && proseInMath(part));
+  /** Prose read as math: "$it is in 1NF$", "$Sis a$": a $...$ span holds running words (ignoring literal currency). */
+  function wordsInMath(text) {
+    const m = mt();
+    if (m && m.mathSpans) {
+      return m.mathSpans(text).some((sp) => proseInMath(sp.replace(/^\$\$?|\$\$?$/g, '')));
+    }
+    return String(text || '').split('$').some((part, i) => i % 2 === 1 && proseInMath(part));
+  }
   // A worked example's own talk: "if we assign the product to ...", "In the earlier example, ...", "values[i]", "A[low..high]".
   const EXAMPLE_TALK_RE =
     /\b(?:if|suppose)\s+we\b|\bwe\s+(?:would|could|might)\b|\b(?:in|from)\s+(?:the|this|that|our)\s+(?:(?:earlier|previous|last|above|first|second|next)\s+)?example\b|\b[A-Za-z_]\w*\[[^\]\s]{1,16}\]/i;

@@ -49,7 +49,10 @@
     const words = frontWords(text);
     if (!words.length || words.length > maxWords || text.length < 2 || text.length > 70) return false;
     if (!/^[A-Za-z0-9$(]/.test(text)) return false; // an opening quote or bracket debris starts no term
-    if (/\$\$|[{}\\]/.test(text.replace(/\$[^$]*\$/g, '')) || (text.match(/\$/g) || []).length % 2) return false; // formula debris
+    const mt = dep('mathText', './math-text.js');
+    const outsideMath = mt && mt.mask ? mt.mask(text).text.replace(/\u27E6M\d+\u27E7/g, '') : text.replace(/\$[^$]*\$/g, '');
+    const badDollars = mt && mt.hasBalancedDollars ? !mt.hasBalancedDollars(text) : (text.match(/\$/g) || []).length % 2;
+    if (/\$\$|[{}\\]/.test(outsideMath) || badDollars) return false; // formula debris
     if (BAD_FIRST_WORD_RE.test(words[0].replace(/[^A-Za-z]/g, '')) && !KEYWORD_TERM_RE.test(text)) return false;
     if (DEMONSTRATIVE_IN_FRONT_RE.test(text)) return false;
     if (CLAUSE_VERB_RE.test(` ${words.join(' ')} `) || DANGLING_TAIL_RE.test(words.join(' '))) return false;

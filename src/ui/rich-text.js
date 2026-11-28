@@ -17,8 +17,23 @@
     'repeat until def let var const in and or not true false null nil class new break continue each foreach ' +
     'begin input output print yield public private static void int boolean import from try catch throw').split(' '));
 
-  // Segment tokenizer: fenced code, inline code, $$..$$, \[..\], $..$, \(..\)
-  const SEG_RE = /```(\w*)\n?([\s\S]*?)```|`([^`\n]+)`|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)/g;
+  const CURRENCY_PREFIX_RE = /^\$(\s*\d[\d,]*(?:\.\d+)?)(?=$|[\s,;:)!?.”’"'—–\-/+\]%]|[kKmMbB]\b|\.(?![A-Za-z0-9$]))/;
+  // Segment tokenizer: fenced code, inline code, $$..$$, \[..\], $..$ (allowing \$ inside), \(..\)
+  const SEG_RE = /```(\w*)\n?([\s\S]*?)```|`([^`\n]+)`|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$((?:\\.|[^$\\\n])+?)\$|\\\(([\s\S]+?)\\\)/g;
+
+  function isEscaped(s, idx) {
+    let n = 0;
+    for (let k = idx - 1; k >= 0 && s[k] === '\\'; k--) n++;
+    return n % 2 === 1;
+  }
+
+  function isLiteralCurrencyAt(s, i, closeIdx) {
+    if (isEscaped(s, i) || !CURRENCY_PREFIX_RE.test(s.slice(i))) return false;
+    if (closeIdx < 0) return true;
+    const inner = s.slice(i + 1, closeIdx);
+    const afterNext = s[closeIdx + 1] || '';
+    return /^\s/.test(inner) || /[\s+\-−×÷/=<>≤≥≠≈—–,(]$/.test(inner) || /^[A-Za-z0-9\\]/.test(afterNext);
+  }
 
   function splitSegments(text) {
     const out = [];
@@ -27,6 +42,11 @@
     let m;
     SEG_RE.lastIndex = 0;
     while ((m = SEG_RE.exec(s))) {
+      if ((m[4] !== undefined && isEscaped(s, m.index)) ||
+          (m[6] !== undefined && (isEscaped(s, m.index) || isLiteralCurrencyAt(s, m.index, SEG_RE.lastIndex - 1)))) {
+        SEG_RE.lastIndex = m.index + 1;
+        continue;
+      }
       if (m.index > last) out.push({ type: 'text', value: s.slice(last, m.index) });
       if (m[2] !== undefined) out.push({ type: 'code', lang: m[1] || '', value: m[2] });
       else if (m[3] !== undefined) out.push({ type: 'icode', value: m[3] });
@@ -151,21 +171,23 @@
     return out.join('');
   }
 
-  /** Plain-text approximation (aria labels, Anki export, markdown): strips delimiters, maps macros. */
+  /** Plain-text approximation (aria labels, Anki export, markdown): strips math delimiters, preserves currency. */
   function plain(text) {
     const mr = MR();
-    return String(text == null ? '' : text)
-      .replace(/```\w*\n?|`|\*\*/g, '')
-      .replace(/\$\$?|\\[[\]()]/g, '')
+    const cleanMath = (s) => s
       .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)')
       .replace(/\\sqrt\{([^{}]*)\}/g, '√($1)')
+      .replace(/\\\$/g, '$')
       .replace(/\\([A-Za-z]+)/g, (w, n) => mr.OPS[n] || mr.SYM[n] || n)
-      .replace(/[{}]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+      .replace(/[{}]/g, '');
+    return splitSegments(text).map((seg) => {
+      if (seg.type === 'code' || seg.type === 'icode') return seg.value;
+      if (seg.type === 'inline' || seg.type === 'display') return cleanMath(seg.value);
+      return cleanMath(seg.value.replace(/\*\*/g, ''));
+    }).join('').replace(/\s+/g, ' ').trim();
   }
 
-  const hasMath = (text) => /\$|\\[A-Za-z]|`|\^\{|_\{/.test(String(text || ''));
+  const hasMath = (text) => splitSegments(text).some((g) => g.type !== 'text') || /\\[A-Za-z]|\^\{|_\{/.test(String(text || ''));
 
   PDFStudy.richText = { render, plain, hasMath, splitSegments, renderCode };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.richText;

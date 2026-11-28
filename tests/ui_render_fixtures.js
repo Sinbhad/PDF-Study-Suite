@@ -264,5 +264,49 @@ try {
 }
 check('flashcardView handles crop card safely in Node without DOM', !viewCrash, '');
 
+// 13. Currency-safe richText & collapsed book practice exercises in summaryView
+const priceHtml = rt.render('Costs $12.80 plus $15.40 for $x^{2}$ items.');
+check('richText: prose currency stays prose while inline math still renders',
+  priceHtml.includes('Costs $12.80 plus $15.40 for ') &&
+  (priceHtml.match(/math-inline/g) || []).length === 1 &&
+  /<sup class="math-sup">/.test(priceHtml) &&
+  rt.plain('Costs $12.80 plus $15.40 for $x^{2}$ items.') === 'Costs $12.80 plus $15.40 for x^2 items.',
+  priceHtml);
+const escMathHtml = rt.render('Formula $C = \\$12.80 + 2x$.');
+check('richText: escaped \\$ inside math renders intact without splitting',
+  (escMathHtml.match(/math-inline/g) || []).length === 1 &&
+  escMathHtml.includes('$') &&
+  rt.plain('Formula $C = \\$12.80 + 2x$.') === 'Formula C = $12.80 + 2x.',
+  escMathHtml);
+
+const xssEx = sum.exercisesHtml('1. Compute <img src=x onerror=alert(1)> <script>bad()</script> for $x^{2}$.');
+check('summaryView.exercisesHtml: collapsed disclosure escapes HTML and renders math',
+  /<details class="sum-sec">\s*<summary class="sum-sec-head">/.test(xssEx) &&
+  !/<img|<script/i.test(xssEx) &&
+  xssEx.includes('&lt;img') &&
+  /<sup class="math-sup">/.test(xssEx),
+  xssEx);
+const longExLines = Array.from({ length: 75 }, (_, i) => `${i + 1}. Exercise item ${i + 1}.`).join('\n');
+const cappedEx = sum.exercisesHtml(longExLines);
+check('summaryView.exercisesHtml: caps long exercise lists with Reader note',
+  cappedEx.includes('Exercise item 60.') && !cappedEx.includes('Exercise item 61.') &&
+  /15 more exercise lines in the book\. Open the Reader tab/.test(cappedEx),
+  cappedEx.slice(-220));
+
+const savedMain = P.main;
+P.main = { appState: { activeMode: 'book', generated: {}, lastScopeObj: { exerciseText: '1. Prove that $x^{2} \\ge 0$.' } } };
+const exBox = { innerHTML: '', querySelectorAll: () => [] };
+sum.renderSummaryView(exBox, { outline: { kind: 'book', lead: 'x', terms: [], sections: [] } }, '1.1 Limits');
+check('summaryView: book mode appends collapsed exercises even on empty outline',
+  /sum-exercises/.test(exBox.innerHTML) && /Practice exercises in this section/.test(exBox.innerHTML),
+  exBox.innerHTML.slice(0, 300));
+P.main = { appState: { activeMode: 'slide_deck', generated: {}, lastScopeObj: { exerciseText: '1. Should not render on slides.' } } };
+const slideExBox = { innerHTML: '', querySelectorAll: () => [] };
+sum.renderSummaryView(slideExBox, { outline: { kind: 'deck', lead: 'x', terms: [], sections: [] } }, 'Slides');
+check('summaryView: slide_deck mode never renders book exercises',
+  !/sum-exercises/.test(slideExBox.innerHTML),
+  slideExBox.innerHTML.slice(0, 200));
+P.main = savedMain;
+
 console.log(`ui_render_fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
