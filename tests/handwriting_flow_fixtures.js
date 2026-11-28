@@ -157,6 +157,34 @@ async function pipelineTests() {
   check('pipeline: "read the rest" reads the cut-short page to the end', r5.pages === 2 && p1.ink.recognised === true && p1.lines.length === 4 && !p1.ink.raw.partial && r5.skipped === 0, `${JSON.stringify(r5)} lines ${p1.lines.length}`);
   client3.dispose();
   client2.dispose();
+
+  // End-to-end hwPipeline -> hwClient -> hwWorkerCore forwarding for inkKind:'diagram', forceHandwriting, and manual handwritingBoxes
+  const diagEng = S.mockEngine();
+  const diagClient = src('hw', 'hw-client.js').create({ workerFactory: S.fakeWorkerFactory(diagEng, S.newStats()) });
+  const diagPage = { pageNumber: 1, width: 600, height: 400, lines: [], wordCount: 0, ink: { needsRecognition: true, reason: 'no-text', inkKind: 'diagram' } };
+  await pipe.ensureRecognised(docOf([diagPage]), 1, 1, { client: diagClient, renderPage: async () => rowsPage(2) });
+  check('e2e pipeline->client->worker: inkKind diagram short-circuits in worker with 0 engine calls',
+    diagEng.calls.length === 0 && diagPage.ink.raw && diagPage.ink.raw.skippedReason === 'diagram',
+    JSON.stringify({ calls: diagEng.calls.length, raw: diagPage.ink.raw }));
+  diagPage.ink.recognised = false;
+  await pipe.ensureRecognised(docOf([diagPage]), 1, 1, { client: diagClient, renderPage: async () => rowsPage(2), forceHandwriting: true });
+  check('e2e pipeline->client->worker: forceHandwriting overrides diagram skip in worker',
+    diagEng.calls.length > 0 && diagPage.ink.raw && !diagPage.ink.raw.skippedReason,
+    JSON.stringify({ calls: diagEng.calls.length, raw: diagPage.ink.raw }));
+  diagClient.dispose();
+
+  const noEng = { name: 'none', load: async () => ({ available: false, reason: 'not installed' }), recognise: async () => { throw new Error('must not call'); } };
+  const manualClient = src('hw', 'hw-client.js').create({ workerFactory: S.fakeWorkerFactory(noEng, S.newStats()) });
+  const manualPage = {
+    pageNumber: 1, width: 300, height: 200, lines: [], wordCount: 0,
+    ink: { needsRecognition: true, reason: 'no-text', hasHandwriting: true, inkKind: 'handwriting', handwritingBoxes: [{ x: 20, y: 40, w: 120, h: 18 }] },
+  };
+  await pipe.ensureRecognised(docOf([manualPage]), 1, 1, { client: manualClient, renderPage: async () => rowsPage(2, 2) });
+  const mBox = manualPage.ink.raw && manualPage.ink.raw.lines && manualPage.ink.raw.lines[0] && manualPage.ink.raw.lines[0].regions[0];
+  check('e2e pipeline->client->worker: manual mode forwards PDF-point handwritingBoxes and scales by render scale',
+    Boolean(mBox) && mBox.source === 'manual' && mBox.box.x === 40 && mBox.box.y === 80 && mBox.box.w === 240 && mBox.box.h === 36,
+    JSON.stringify(manualPage.ink.raw));
+  manualClient.dispose();
 }
 
 async function engineTests() {

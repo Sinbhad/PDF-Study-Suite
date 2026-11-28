@@ -128,5 +128,48 @@ check('no jargon in messages', !/OCR|text layer|xref|exception/i.test(all.replac
 const html = states.stateHtml({ kind: 'pictures', title: 'These pages are <pictures>', text: 'No text.', tip: 'A tip.', actions: [{ act: 'open', label: 'Open another file' }, { act: 'reader', label: 'Look at the pages' }], detail: 'x' });
 check('state markup', /data-state="pictures"/.test(html) && html.includes('&lt;pictures&gt;') && /btn-primary" type="button" data-state-act="open"/.test(html) && /btn-secondary" type="button" data-state-act="reader"/.test(html) && /empty-tip/.test(html) && /empty-detail/.test(html), html);
 
+// 9. Honest inkKind verdicts (additive fields, backward-compatible kind & buttons, zero jargon)
+const hwDoc = doc([page(1, 'no-text', 0, { hasHandwriting: true, inkKind: 'handwriting' }), page(2, 'no-text', 0, { hasHandwriting: true, inkKind: 'handwriting' })]);
+const scanDoc = doc([page(1, 'no-text', 0, { hasHandwriting: false, inkKind: 'printed-scan' }), page(2, 'no-text', 0, { hasHandwriting: false, inkKind: 'printed-scan' })]);
+const diagDoc = doc([page(1, 'no-text', 0, { hasHandwriting: false, inkKind: 'diagram' })]);
+const hwV = dv.documentVerdict(hwDoc);
+const scanV = dv.documentVerdict(scanDoc);
+const diagV = dv.documentVerdict(diagDoc);
+check('verdict: handwriting additive fields keep kind pictures', hwV.kind === 'pictures' && hwV.hasHandwriting === true && hwV.inkKind === 'handwriting' && hwV.handwriting === 2, JSON.stringify(hwV));
+check('verdict: printed-scan additive fields keep kind pictures', scanV.kind === 'pictures' && scanV.hasHandwriting === false && scanV.inkKind === 'printed-scan' && scanV.printedScan === 2, JSON.stringify(scanV));
+check('verdict: diagram additive fields keep kind pictures', diagV.kind === 'pictures' && diagV.hasHandwriting === false && diagV.inkKind === 'diagram' && diagV.diagram === 1, JSON.stringify(diagV));
+
+const P = globalThis.PDFStudy;
+const prevEnable = P.ENABLE_HANDWRITING;
+try {
+  const mkState = (d, v) => ({
+    parsedPdf: d,
+    verdict: v,
+    selectedScope: { startPage: 1, endPage: d.numPages, title: 'All' },
+    activeMode: 'book',
+  });
+  P.ENABLE_HANDWRITING = false;
+  const plainPics = states.deadEnd(mkState(doc([page(1, 'no-text', 0), page(2, 'no-text', 0)]), dv.documentVerdict(doc([page(1, 'no-text', 0), page(2, 'no-text', 0)]))));
+  check('picturesState: un-surveyed keeps default copy', plainPics && plainPics.kind === 'pictures' && plainPics.title === 'These pages are pictures of text', JSON.stringify(plainPics));
+
+  const hwSt = states.deadEnd(mkState(hwDoc, hwV));
+  check('picturesState: zero-model handwriting offers Type it in', hwSt && hwSt.kind === 'pictures' && hwSt.title === 'These pages are handwritten' && hwSt.actions[0].act === 'review' && hwSt.actions[0].label === 'Type it in', JSON.stringify(hwSt));
+
+  const scanSt = states.deadEnd(mkState(scanDoc, scanV));
+  check('picturesState: zero-model printed-scan copy', scanSt && scanSt.kind === 'pictures' && scanSt.title === 'These pages are scanned print', JSON.stringify(scanSt));
+
+  const diagOff = states.deadEnd(mkState(diagDoc, diagV));
+  check('picturesState: diagram zero-model copy', diagOff && diagOff.kind === 'pictures' && diagOff.title === 'This page is a figure or diagram' && diagOff.actions.every((a) => a.act !== 'read'), JSON.stringify(diagOff));
+
+  P.ENABLE_HANDWRITING = true;
+  const diagOn = states.deadEnd(mkState(diagDoc, diagV));
+  check('picturesState: diagram with reader offers Read anyway override', diagOn && diagOn.kind === 'pictures' && diagOn.actions.some((a) => a.act === 'read'), JSON.stringify(diagOn));
+
+  const stateCopy = [plainPics, hwSt, scanSt, diagOff, diagOn].map((s) => `${s.title} ${s.text} ${s.tip || ''}`).join(' ');
+  check('picturesState: zero jargon in enriched verdicts', !/\b(OCR|model|confidence|regions?|text layer)\b/i.test(stateCopy), stateCopy);
+} finally {
+  P.ENABLE_HANDWRITING = prevEnable;
+}
+
 console.log(`dead_end_fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

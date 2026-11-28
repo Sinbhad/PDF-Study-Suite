@@ -396,7 +396,7 @@ async function knownUprightTests() {
 async function mixedMaskTests() {
   const geo = src('pdf', 'ink-geometry.js');
   const merge = src('pdf', 'ocr-merge.js');
-  check('pipeline: READER_VERSION updated to ppocr-v5.2026-11-26', pipe.READER_VERSION === 'ppocr-v5.2026-11-26', pipe.READER_VERSION);
+  check('pipeline: READER_VERSION updated to ppocr-v5.2026-11-28', pipe.READER_VERSION === 'ppocr-v5.2026-11-28', pipe.READER_VERSION);
 
   // Mixed page where readBoxes covers < 55% of the page area: typed side must be masked out before OCR
   const W = 800;

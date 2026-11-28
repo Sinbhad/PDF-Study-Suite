@@ -228,9 +228,26 @@
     C().render(on ? 'first' : 'title');
   }
 
+  /** Pre-populates empty manual line boxes from detected handwritingBoxes so the student can type line by line. */
+  function seedLines(pickId) {
+    const S = C().session();
+    const page = C().page();
+    const res = page && M().manualResultFromBoxes && M().manualResultFromBoxes(page);
+    if (!res || !PDFStudy.ocrLines) return;
+    PDFStudy.ocrLines.applyToPage(page, res);
+    if (page.ink) page.ink.shown = true;
+    S.typing = false;
+    const m = /^hw-(\d+)$/.exec(String(pickId || ''));
+    const idx = m ? Math.max(0, Math.min(res.lines.length - 1, Number(m[1]) - 1)) : 0;
+    const targetId = res.lines[idx] && res.lines[idx].regions[0] ? res.lines[idx].regions[0].id : null;
+    C().announce(`${T().plural(res.lines.length, 'line')} ready to type on page ${S.pageNumber}.`);
+    C().render(targetId ? { id: targetId } : 'first');
+  }
+
   const ACTIONS = {
     accept, back: goBack, remove, add, picture: keepAsPicture, 'use-text': useAsText,
     'looks-right': looksRight, 'accept-page': looksRight, skip, 'type-save': saveTyped,
+    'seed-lines': seedLines,
     commit: (id) => { if (keepField(id)) C().render(null); },
     unskip: () => { E().skipPage(C().page(), false); C().render('first'); },
     type: () => typing(true),
@@ -249,7 +266,7 @@
     done: () => C().close(),
   };
   // These read the field themselves, or must not touch it
-  const NO_FLUSH = ['accept', 'back', 'commit', 'type-save', 'type-cancel', 'done'];
+  const NO_FLUSH = ['accept', 'back', 'commit', 'type-save', 'type-cancel', 'seed-lines', 'done'];
 
   function run(action, arg) {
     const fn = ACTIONS[action];

@@ -10,7 +10,7 @@ cross-check that a script was not dropped from both the map and index.html toget
 import os
 import shutil
 
-EXPECTED_SCRIPT_COUNT = 248  # <script src> tags in index.html (modules and vendor scripts)
+EXPECTED_SCRIPT_COUNT = 251  # <script src> tags in index.html (modules and vendor scripts)
 
 EXPECTED_NAMESPACES: dict[str, str] = {
     # PDF extraction, 2D formula reconstruction & textbook/slide structure (23)
@@ -53,6 +53,9 @@ EXPECTED_NAMESPACES: dict[str, str] = {
     "src/pdf/book-hierarchy.js": "PDFStudy.bookHierarchy",
     # Handwriting: ink-only page detection, recognised text -> page lines, on-device recognition pipeline, canvas pages (12)
     "src/pdf/ink-geometry.js": "PDFStudy.inkGeometry",
+    "src/hw/hw-detect-prep.js": "PDFStudy.hwDetectPrep",
+    "src/hw/hw-detect-features.js": "PDFStudy.hwDetectFeatures",
+    "src/hw/handwriting-detect.js": "PDFStudy.hwDetect",
     "src/hw/stroke-detect.js": "PDFStudy.hwStrokeDetect",
     "src/pdf/ink-detect.js": "PDFStudy.inkDetect",
     "src/pdf/ink-summary.js": "PDFStudy.inkSummary",
@@ -329,6 +332,8 @@ NODE_FIXTURES: tuple[str, ...] = (
     "eval_tooling_fixtures.js",
     "hw_corpus_fixtures.js",
     "hw_factory_fixtures.js",
+    "handwriting_vector_fixtures.js",
+    "handwriting_detect_fixtures.js",
 )
 
 STYLESHEET_PATHS: tuple[str, ...] = (
@@ -371,6 +376,9 @@ WORKER_ASSETS: tuple[str, ...] = (
     "/src/hw/islands.js",
     "/src/hw/slant-split.js",
     "/src/hw/columns.js",
+    "/src/hw/hw-detect-prep.js",
+    "/src/hw/hw-detect-features.js",
+    "/src/hw/handwriting-detect.js",
     "/src/hw/stroke-detect.js",
     "/src/hw/print-detect.js",
     "/src/hw/page-prep.js",

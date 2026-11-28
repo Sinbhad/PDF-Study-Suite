@@ -6,7 +6,7 @@ Field-by-field data contracts across `src/pdf/`, `src/hw/`, `src/nlp/`, and `src
 
 ## 1. Enforcement & Static Checks
 
-- **Load order & exports (`index.html` + `tests/verify_manifest.py` + `tools/sync-manifest.js`):** Every script in `index.html` runs in topological dependency order and exposes `window.PDFStudy.<module>` plus CommonJS `module.exports`. `tests/verify_suite.py` verifies `EXPECTED_SCRIPT_COUNT` (currently `248`) and `EXPECTED_NAMESPACES` without duplicates.
+- **Load order & exports (`index.html` + `tests/verify_manifest.py` + `tools/sync-manifest.js`):** Every script in `index.html` runs in topological dependency order and exposes `window.PDFStudy.<module>` plus CommonJS `module.exports`. `tests/verify_suite.py` verifies `EXPECTED_SCRIPT_COUNT` (currently `251`) and `EXPECTED_NAMESPACES` without duplicates.
 - **Static & runtime enforcement (`tools/check-contracts.js`):** Enforces (all unless `--static-only` skips #5):
   1. `index.html` <-> `tests/verify_manifest.py` exact parity (counts, duplicates, namespaces, existence on disk).
   2. Non-orphan modules (every `.js` file under `src/` is either loaded by `index.html` or listed in `WORKER_ASSETS` in `tests/verify_manifest.py`).
@@ -30,7 +30,7 @@ Field-by-field data contracts across `src/pdf/`, `src/hw/`, `src/nlp/`, and `src
   "isLazy": true,
   "pageLabels": "printed page label map | null (printed-pages.js)",
   "inkSurvey": "Map<pageNumber, 'typed'|'needsReading'|'empty'> (optional lazy operator pass)",
-  "inkSummary": "getter -> { pages, known, typed, needsReading, mixed, empty, decorative }"
+  "inkSummary": "getter -> { pages, known, typed, needsReading, mixed, empty, decorative, handwriting }"
 }
 ```
 
@@ -107,7 +107,7 @@ Invisible render-mode-3 notes-app handwriting layer, kept separate from `pageObj
 }
 ```
 
-### `inkDetect` (`src/pdf/ink-detect.js`, `src/hw/stroke-detect.js`, `ocr-lines.js`, `ocr-edits.js`)
+### `inkDetect` (`src/pdf/ink-detect.js`, `src/hw/stroke-detect.js`, `src/hw/handwriting-detect.js`, `src/hw/hw-pipeline.js`, `ocr-lines.js`, `ocr-edits.js`)
 
 Attached at `pageObj.ink`:
 
@@ -120,6 +120,13 @@ Attached at `pageObj.ink`:
   "pathOps": 42,
   "imageOps": 1,
   "annotationStrokes": 0,
+  "unreadableText": false,
+  "hasHandwriting": true,
+  "handwritingConfidence": 0.86,
+  "handwritingSource": "'annotation-ink' | 'vector-strokes' | 'raster' | null",
+  "handwritingBoxes": [{ "x": 0, "y": 0, "w": 400, "h": 300, "confidence": 0.86 }],
+  "hwSurveyed": true,
+  "inkKind": "'handwriting' | 'printed-scan' | 'diagram'",
   "passedOver": false,
   "typedLines": ["<lineObj> snapshot saved on first OCR apply"],
   "raw": "<ocrResult>",
@@ -138,7 +145,9 @@ Attached at `pageObj.ink`:
   "typedIn": false
 }
 ```
-- Constants: `MIN_WORDS = 5`, `MIN_PATH_OPS = 20`, `MIN_IMAGE_OPS = 1`, `MIN_ANNOTATION_STROKES = 4`, `MIXED_MAX_WORDS = 15`, `SLIDE_MIXED_MAX_WORDS = 100`, `MIXED_IMAGE_SHARE = 0.25`, `SLIDE_MIXED_IMAGE_SHARE = 0.22`, `MIN_LOOSE_PATHS = 150`, `RANGE_SHARE = 0.2`, `RANGE_RUN = 3`.
+- Constants: `MIN_WORDS = 5`, `MIN_PATH_OPS = 20`, `MIN_IMAGE_OPS = 1`, `MIN_ANNOTATION_STROKES = 4`, `MIXED_MAX_WORDS = 15`, `SLIDE_MIXED_MAX_WORDS = 100`, `MIXED_IMAGE_SHARE = 0.25`, `SLIDE_MIXED_IMAGE_SHARE = 0.22`, `MIXED_IMAGE_MIN_CONF = 0.65`, `MIN_LOOSE_PATHS = 150`, `RANGE_SHARE = 0.2`, `RANGE_RUN = 3`.
+- Vector path boxes (`ink-geometry.js`) carry sub-op & graphics-state metadata `{ x, y, w, h, stroked, filled, closed, isRect, dashed, subpaths, segments, curves, orthoSegs, arcLen, chordLen, turnVar, lineWidth, roundCap }`.
+- `selectForReading()` includes `mixed === 'paths'` and `ink.hasHandwriting === true` alongside `'annotation-ink'` in book mode (`!opts.slides`); surveyed `mixed === 'image'` pages require `hasHandwriting === true && handwritingConfidence >= MIXED_IMAGE_MIN_CONF && handwritingBoxes.length > 0` before auto-triggering book-mode OCR.
 
 ---
 
@@ -399,9 +408,57 @@ Common fields across all 5 question `type` values:
 
 ## 5. OCR Pipeline & Persistence Contracts (`src/hw/`, `src/nlp/doc-state.js`)
 
+### `hwDetect` & Classical Raster Survey (`hw-detect-prep.js`, `hw-detect-features.js`, `handwriting-detect.js`, `hw-pipeline.js`, `doc-verdict.js`)
+
+Zero-model, deterministic classical raster handwriting detection composed from three sibling modules (loaded in both `index.html` and `src/hw/hw-worker.js`):
+- `PDFStudy.hwDetectPrep` (`src/hw/hw-detect-prep.js`): `toGrayInput`, `downsampleGray`, `isPhotoOrGraphic`, `flattenPage`, `bandThresholds`, `extractComponents`, `groupRegions`, `DEFAULT_MAX_DIM = 1200`.
+- `PDFStudy.hwDetectFeatures` (`src/hw/hw-detect-features.js`): `fitLine`, `extractPixelFeatures`, `isDiagramRegion`, `scoreRow`, `classifyRegion`, `MIN_PRINT_GLYPHS`, `WIDE_LIGATURE`.
+- `PDFStudy.hwDetect` (`src/hw/handwriting-detect.js`): facade exposing `detectPage(img, opts)`, `classifyRegion`, `isPhotoOrGraphic`, `bandThresholds`, `fitLine`, `DEFAULT_MAX_DIM`.
+
+**`hwDetect.detectPage(img, opts)` return shape:**
+```json
+{
+  "hasHandwriting": true,
+  "confidence": 0.874,
+  "pageKind": "'handwritten' | 'mixed' | 'printed' | 'diagram' | 'blank'",
+  "handwritingBoxes": [{ "x": 120, "y": 240, "w": 460, "h": 42, "confidence": 0.84 }],
+  "printedBoxes": [{ "x": 80, "y": 40, "w": 520, "h": 28, "confidence": 0.91 }],
+  "diagramBoxes": [{ "x": 90, "y": 500, "w": 300, "h": 180, "kind": "'diagram' | 'photo'" }],
+  "regions": [
+    {
+      "kind": "'handwriting' | 'print' | 'diagram' | 'photo'",
+      "box": { "x": 120, "y": 240, "w": 460, "h": 42 },
+      "confidence": 0.84,
+      "score": 0.1,
+      "size": 24,
+      "glyphs": 12,
+      "ink": 1420,
+      "features": { "baselineResidual": 0.08, "topBimodality": 0.55, "strokeWidthCV": 0.42, "slantDispersion": 0.31, "ligatureRatio": 0.35 }
+    }
+  ],
+  "metrics": {
+    "width": 1200,
+    "height": 1600,
+    "inverted": false,
+    "isPhoto": false,
+    "inkShare": 0.0412,
+    "bgModeShare": 0.892,
+    "smoothDarkShare": 0.114,
+    "totalRegions": 14,
+    "handwritingRegions": 8,
+    "printedRegions": 5,
+    "diagramRegions": 1
+  }
+}
+```
+- `PDFStudy.hwPipeline.renderPageBitmap(pdfDoc, pageNumber, targetWidth)` renders `{ rgba, width, height, scale }` (wrapped by `renderPageGray`).
+- `PDFStudy.hwPipeline.surveyPages(parsedPdf, startPage, endPage, opts)` runs `hwDetect.detectPage` on untexted (`no-text`) and `mixed`/`image` pages using real RGBA bitmaps at `SURVEY_WIDTH = 1000` (capped at `MAX_SURVEY_PAGES = 25`), passing `maskBoxes` and scaled `readBoxes` (Stage 0 continuous-tone photo/figure filter) and gating `mixed === 'image'` on `MIXED_IMAGE_MIN_CONF = 0.65`, caching `hwSurveyed`, `hasHandwriting`, `handwritingConfidence`, `handwritingSource`, `handwritingBoxes`, and `inkKind` on `pageObj.ink` (zero worker/ONNX models required).
+- `PDFStudy.hwClient.recognisePage(payload, onProgress)` forwards optional `{ inkKind, forceHandwriting, handwritingBoxes, boxesInPixels }` hints from `hwPipeline` to `hw-worker-core.js` (supporting confirmed-diagram skip and manual/no-model `handwritingBoxes` fallback).
+- `PDFStudy.docVerdict` (`src/ui/doc-verdict.js`) `documentVerdict()` and `scopeVerdict()` add `{ handwriting, printedScan, diagram, hasHandwriting, inkKind }` (`inkKind: 'handwriting' | 'printed-scan' | 'diagram' | null`) while preserving `{ kind, pages, text, read, picture, blank }`.
+
 ### `ocrResult` & `READER_VERSION` (`hw-pipeline.js`, `hw-worker-core.js`, `canvas-read.js`)
 
-- `PDFStudy.hwPipeline.READER_VERSION` = `'ppocr-v5.2026-11-23'` (`src/hw/hw-pipeline.js:24`). Cache entries in `src/ui/ocr-cache.js` are keyed by `${pageNumber}:${READER_VERSION}` so bumping `READER_VERSION` invalidates stale OCR results automatically.
+- `PDFStudy.hwPipeline.READER_VERSION` = `'ppocr-v5.2026-11-28'` (`src/hw/hw-pipeline.js:24`). Cache entries in `src/ui/ocr-cache.js` are keyed by `${pageNumber}:${READER_VERSION}` so bumping `READER_VERSION` invalidates stale OCR results automatically.
 
 ```json
 {

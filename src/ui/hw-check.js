@@ -109,14 +109,16 @@
       S.view.setRows(shown);
     } else {
       const now = list.find((e) => e.status === 'reading');
+      const detected = TYPE_KINDS.includes(kind) && M().detectedRows ? M().detectedRows(page()) : [];
       pane().innerHTML = PDFStudy.hwCheckStates.html(kind, {
         pageNumber: S.pageNumber, total: total(), last, left: entry.toCheck, draft: S.draft,
         guesses: kind === 'hard' && (M().rows(page()).length || M().guesses(page())),
+        detectedCount: detected.length,
         readingPage: now && now.pageNumber,
         reason: (PDFStudy.hwAvailability && PDFStudy.hwAvailability.reason) || '',
       });
       S.currentId = null;
-      S.view.setRows([]);
+      S.view.setRows(detected);
       S.view.setCurrent(null);
     }
     // Typing a page in needs the whole page in view (on a phone the strip otherwise shows one line)
@@ -232,7 +234,13 @@
     byId('hwCheckDoc').textContent = st.docName || '';
     byId('hwStoreNote').classList.toggle('hidden', !(PDFStudy.docStore && PDFStudy.docStore.mode() === 'memory'));
     S.view = PDFStudy.hwPageView.create(byId('hwImagePane'), {
-      onPick: (id) => applyFocus({ id }),
+      onPick: (id) => {
+        if (S && S.kind === 'unread' && String(id || '').startsWith('hw-')) {
+          PDFStudy.hwCheckActions.run('seed-lines', id);
+          return;
+        }
+        applyFocus({ id });
+      },
       onHover: (id) => L().setHover(pane(), id),
     });
     dialog.showModal();

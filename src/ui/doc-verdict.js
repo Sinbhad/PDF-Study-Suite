@@ -38,13 +38,25 @@
   }
 
   function tally(pages) {
-    const counts = { pages: 0, text: 0, read: 0, picture: 0, blank: 0 };
+    const counts = { pages: 0, text: 0, read: 0, picture: 0, blank: 0, handwriting: 0, printedScan: 0, diagram: 0 };
     for (const p of pages) {
       if (!p) continue;
       counts.pages += 1;
       counts[pageKind(p)] += 1;
+      const ink = p.ink;
+      if (!ink) continue;
+      if (ink.hasHandwriting || ink.inkKind === 'handwriting') counts.handwriting += 1;
+      else if (ink.inkKind === 'printed-scan') counts.printedScan += 1;
+      else if (ink.inkKind === 'diagram') counts.diagram += 1;
     }
     return counts;
+  }
+
+  function dominantInkKind(counts) {
+    if (counts.handwriting > 0) return 'handwriting';
+    if (counts.printedScan > 0) return 'printed-scan';
+    if (counts.diagram > 0 && counts.picture > 0 && counts.diagram >= counts.picture) return 'diagram';
+    return null;
   }
 
   /** The loader's own verdict, when the build has one: only "blank" is taken from it. */
@@ -75,12 +87,12 @@
       kind = counts.blank / counts.pages >= BLANK_SHARE ? 'blank' : 'pictures';
     }
     if (kind !== 'blank' && loaderSaysBlank(parsedPdf)) kind = 'blank';
-    return Object.assign(counts, { kind });
+    return Object.assign(counts, { kind, hasHandwriting: counts.handwriting > 0, inkKind: dominantInkKind(counts) });
   }
 
   /**
    * Over the loaded pages of one page range.
-   * -> { kind: 'unknown' | 'blank' | 'pictures' | 'read' | 'text', pages, text, read, picture, blank }
+   * -> { kind: 'unknown' | 'blank' | 'pictures' | 'read' | 'text', pages, text, read, picture, blank, handwriting, printedScan, diagram, hasHandwriting, inkKind }
    * 'read' means no page had selectable text but at least one picture was recognised.
    */
   function scopeVerdict(parsedPdf, startPage, endPage) {
@@ -90,7 +102,7 @@
     if (counts.pages === 0) kind = 'unknown';
     else if (counts.blank === counts.pages) kind = 'blank';
     else if (counts.text === 0) kind = counts.read > 0 ? 'read' : 'pictures';
-    return Object.assign(counts, { kind });
+    return Object.assign(counts, { kind, hasHandwriting: counts.handwriting > 0, inkKind: dominantInkKind(counts) });
   }
 
   /**

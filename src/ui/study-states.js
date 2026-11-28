@@ -78,12 +78,61 @@
       </div>`;
   }
 
+  /** Plain wording tuned to the detected ink kind when surveyed; preserves exact default copy when null. */
+  function pictureCopy(verdict, one) {
+    const kind = verdict && (verdict.hasHandwriting ? 'handwriting' : verdict.inkKind);
+    if (kind === 'handwriting') {
+      return {
+        inkKind: 'handwriting',
+        title: one ? 'This page is handwritten' : 'These pages are handwritten',
+        what: one ? 'This page has handwritten notes' : 'These pages have handwritten notes',
+      };
+    }
+    if (kind === 'printed-scan') {
+      return {
+        inkKind: 'printed-scan',
+        title: one ? 'This page is scanned print' : 'These pages are scanned print',
+        what: one ? 'This page is a scan of printed text' : 'These pages are scans of printed text',
+      };
+    }
+    if (kind === 'diagram') {
+      return {
+        inkKind: 'diagram',
+        title: one ? 'This page is a figure or diagram' : 'These pages are figures or diagrams',
+        what: one ? 'This page is a figure or diagram' : 'These pages are figures or diagrams',
+      };
+    }
+    const what = one ? 'This page is a picture of text' : 'These pages are pictures of text';
+    return { inkKind: null, title: what, what };
+  }
+
   /** Pages with no selectable text. What to do depends on whether this build can read pictures. */
   function picturesState(st, verdict) {
     const one = verdict.pages === 1;
-    const what = one ? 'This page is a picture of text' : 'These pages are pictures of text';
+    const copy = pictureCopy(verdict, one);
+    const what = copy.what;
     const elsewhere = st.verdict && st.verdict.kind === 'text'; // other parts of the document have text
     const leave = elsewhere ? ACT.outline : ACT.open;
+    if (copy.inkKind === 'diagram') {
+      const actions = PDFStudy.ENABLE_HANDWRITING
+        ? [leave, ACT.pages, { act: 'read', label: 'Read anyway' }]
+        : [leave, ACT.pages];
+      return {
+        kind: 'pictures',
+        title: copy.title,
+        text: 'There is no text to read here, so there is nothing to summarise or to make cards and questions from.',
+        actions,
+      };
+    }
+    if (!PDFStudy.ENABLE_HANDWRITING && copy.inkKind === 'handwriting') {
+      return {
+        kind: 'pictures',
+        title: copy.title,
+        text: 'There is no selectable text here yet, so there is nothing to summarise or to make cards and questions from.',
+        tip: 'Automatic reading is not available in this build. You can type the notes in beside the page, or export from your notes app with text recognition turned on.',
+        actions: [ACT.typeIn, leave, ACT.pages],
+      };
+    }
     if (!PDFStudy.ENABLE_HANDWRITING && elsewhere) { // most likely a figure or photo between typed pages
       return {
         kind: 'pictures',
@@ -93,11 +142,14 @@
       };
     }
     if (!PDFStudy.ENABLE_HANDWRITING) {
+      const tip = copy.inkKind === 'printed-scan'
+        ? 'Reading scanned pages is not available in this build. Use a PDF with selectable text, or run text recognition in your scanner app.'
+        : 'Reading pictures of text is not available in this build. Export from your notes app or scanner with text recognition turned on, or use a PDF with selectable text.';
       return {
         kind: 'pictures',
-        title: what,
+        title: copy.title,
         text: 'There is no text to select, so there is nothing to summarise or to make cards and questions from.',
-        tip: 'Reading pictures of text is not available in this build. Export from your notes app or scanner with text recognition turned on, or use a PDF with selectable text.',
+        tip,
         actions: [leave, ACT.pages],
       };
     }
@@ -117,7 +169,7 @@
     if (!hw.engine && !hw.failed) { // a stray picture page in a typed document is skipped, not read
       return {
         kind: 'pictures',
-        title: what,
+        title: copy.title,
         text: `There is no text to select here. Pictures inside a typed document are skipped unless you ask for ${them} to be read.`,
         actions: [{ act: 'read', label: one ? 'Read this page' : 'Read these pages' }, leave],
       };

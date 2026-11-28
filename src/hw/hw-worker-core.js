@@ -55,6 +55,9 @@
     const prep = deps.prep || PDFStudy.hwPagePrep || (typeof require === 'function' ? require('./page-prep.js') : null);
     const upright = deps.upright || PDFStudy.hwUpright || (typeof require === 'function' ? require('./upright.js') : null);
     const strokeDetect = deps.strokeDetect || PDFStudy.hwStrokeDetect || (typeof require === 'function' ? require('./stroke-detect.js') : null);
+    const hwDetect = deps.hwDetect || PDFStudy.hwDetect || (typeof require === 'function' ? (() => {
+      try { return require('./handwriting-detect.js'); } catch (_e) { return null; }
+    })() : null);
     const cancelled = new Set();
     const active = new Set(); // jobs in flight: a cancel for any other job is ignored, so nothing lingers
     let info = null;
@@ -174,11 +177,29 @@
       return sure ? byPpocr(alt) : r;
     }
 
+    /** Build manual line entries from pre-detected handwriting boxes (in page pixels). */
+    function manualLinesFromBoxes(pageNumber, boxes) {
+      return (boxes || [])
+        .filter((b) => b && b.w > 0 && b.h > 0)
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map((b, i) => {
+          const box = { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h) };
+          return {
+            index: i,
+            box,
+            regions: [{ id: `p${pageNumber}-l${i}-r0`, kind: 'text', box, text: '', confidence: 0, source: 'manual' }],
+          };
+        });
+    }
+
     /** Resolves to { result, cancelled }; result is partial (unprocessed regions empty) when cancelled. */
     async function doPage(msg) {
       const { jobId, pageNumber, width, height, scale } = msg;
       const engineInfo = await ensureLoaded();
       const gray = msg.gray instanceof ArrayBuffer ? new Uint8Array(msg.gray) : msg.gray;
+      if (msg.inkKind === 'diagram' && !msg.forceHandwriting) {
+        return { result: { pageNumber, scale, width, height, lines: [], skippedReason: 'diagram' }, cancelled: false };
+      }
       const pieces = (p) => p.lines.reduce((n, l) => n + l.regions.length, 0);
       const isTabular = (p) => p.lines.length >= 20 && pieces(p) >= 1.35 * p.lines.length;
       const overfull = (p) => pieces(p) > (p.printed ? MAX_PRINTED : (isTabular(p) ? MAX_TABULAR : MAX_REGIONS));
@@ -189,6 +210,11 @@
         return info.available ? info : null;
       };
       const canRead = engineInfo.available || !!(canvas && (await ensureCanvas()).available);
+      if (!canRead && Array.isArray(msg.handwritingBoxes) && msg.handwritingBoxes.length) {
+        const k = msg.boxesInPixels ? 1 : (scale > 0 ? scale : 1);
+        const pxBoxes = msg.handwritingBoxes.map((b) => ({ x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k }));
+        return { result: { pageNumber, scale, width, height, lines: manualLinesFromBoxes(pageNumber, pxBoxes) }, cancelled: false };
+      }
       const started = Date.now();
       // The page is straightened, and turned the right way up by reading a few of its lines with the engine
       // that reads the page (those reads are reused below). The plan and the crops are the same two page-prep
@@ -245,6 +271,12 @@
           await tick();
         }
         outLines.push({ index: line.index, box: upright.pageBox(view, line.box), regions });
+      }
+      if (!canRead && !outLines.length && hwDetect && typeof hwDetect.detectPage === 'function' && gray && width > 0 && height > 0) {
+        const det = hwDetect.detectPage({ gray, width, height });
+        if (det && det.handwritingBoxes && det.handwritingBoxes.length) {
+          outLines.push(...manualLinesFromBoxes(pageNumber, det.handwritingBoxes));
+        }
       }
       const result = { pageNumber, scale, width, height, lines: outLines };
       // where the time went (ms): straightening, page plans and the orientation check, then reading the pieces

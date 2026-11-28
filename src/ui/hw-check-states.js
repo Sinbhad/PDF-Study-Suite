@@ -54,6 +54,7 @@
 
   /** The form for typing a page in. `cancel` is left out where typing is the only way forward. */
   function typeForm(ctx, cancel) {
+    const lineByLine = !cancel && ctx.detectedCount > 0 ? button('btn-secondary', 'seed-lines', 'Type line by line') : '';
     return `<section class="hw-type" aria-labelledby="hwTypeTitle">
         <h3 class="sec-title hw-lines-title" id="hwTypeTitle" tabindex="-1">Text of page ${ctx.pageNumber}</h3>
         <p class="view-note" id="hwTypeHint">One line of text per line of writing.</p>
@@ -61,6 +62,7 @@
         <p class="fc-form-error" id="hwTypeError" role="alert"></p>
         <div class="cta-actions">
           ${button('btn-primary', 'type-save', 'Save page')}
+          ${lineByLine}
           ${cancel ? button('btn-ghost', 'type-cancel', 'Cancel') : onward(ctx, 'btn-ghost')}
         </div>
       </section>`;
@@ -68,8 +70,12 @@
 
   function unread(ctx) {
     const why = ctx.reason ? `<details class="hw-setup"><summary>Setup details</summary><p>${esc(ctx.reason)}</p></details>` : '';
+    const count = Number(ctx.detectedCount) || 0;
+    const lead = count > 0
+      ? `Found ${count} handwritten ${count === 1 ? 'line' : 'lines'} on this page. Writing can't be read automatically here — type the page below, or go line by line.`
+      : "Writing on these pages can't be read here. You can type it in.";
     return `<div class="hw-state-lead">
-        <p class="hw-state-lead-text" id="hwStateTitle" tabindex="-1">Writing on these pages can't be read here. You can type it in.</p>
+        <p class="hw-state-lead-text" id="hwStateTitle" tabindex="-1">${esc(lead)}</p>
         ${why}
       </div>${typeForm(ctx, false)}`;
   }

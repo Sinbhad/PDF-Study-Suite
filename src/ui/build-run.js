@@ -128,7 +128,14 @@
       if (runCtrl === ctrl && !later) runCtrl = null; // kept while reading goes on, so a new run can stop it
       L.end();
       st.shownRange = rangeRead(st);
+      if (PDFStudy.docVerdict && st.parsedPdf) {
+        st.verdict = PDFStudy.docVerdict.documentVerdict(st.parsedPdf);
+        M.renderDocumentHeader();
+      }
       if (hwUi) hwUi.syncNotice(useHw ? st.handwriting : null);
+      if (!useHw && PDFStudy.hwCheckEntry && st.verdict && (st.verdict.hasHandwriting || st.verdict.read > 0)) {
+        PDFStudy.hwCheckEntry.sync(true);
+      }
       M.renderSidebarScopeTree(); // lazy documents refine the slide list while pages load
       M.updateCounts();
       M.renderActiveTab();

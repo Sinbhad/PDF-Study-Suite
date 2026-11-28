@@ -165,7 +165,9 @@
     set('docKindText', isSlide ? 'Read as class slides' : 'Read as a textbook');
     set('docReasonsText', reasons || 'Detected from the page layout.');
     const toggle = set('toggleModeBtn', isSlide ? 'Treat as textbook' : 'Treat as slides');
-    const blank = !!appState.verdict && appState.verdict.kind === 'blank';
+    const verdict = appState.verdict;
+    const blank = !!verdict && verdict.kind === 'blank';
+    const hwOnly = !blank && !!verdict && verdict.kind === 'pictures' && verdict.hasHandwriting;
     if (toggle) toggle.classList.toggle('hidden', blank); // blank pages are neither slides nor a textbook
     // Nothing to export from blank pages: an empty study guide would be one more dead end.
     document.querySelectorAll('[data-export]').forEach((b) => b.classList.toggle('hidden', blank));
@@ -173,6 +175,13 @@
       set('docTypeBadge', 'Blank pages');
       set('docKindText', 'Nothing to read');
       set('docReasonsText', 'Every page that was checked is blank.');
+    } else if (verdict && verdict.hasHandwriting) {
+      const note = `Handwritten notes detected on ${verdict.handwriting} ${verdict.handwriting === 1 ? 'page' : 'pages'}.`;
+      if (hwOnly) {
+        set('docTypeBadge', 'Handwritten');
+        set('docKindText', 'Handwritten pages');
+      }
+      set('docReasonsText', reasons ? `${reasons} · ${note}` : note);
     }
     if (PDFStudy.shell) PDFStudy.shell.syncTypeHint(appState);
     document.title = `${appState.docName} · PDF Study Suite`;

@@ -21,8 +21,12 @@
    * remembered between sessions (ui/ocr-cache.js) are kept under it, so change it whenever a page could read
    * differently, and every remembered page is read afresh.
    */
-  const READER_VERSION = 'ppocr-v5.2026-11-26';
+  const READER_VERSION = 'ppocr-v5.2026-11-28';
   const MIXED_MASK_MAX_SHARE = 0.55;
+  const SURVEY_WIDTH = 1000;
+  const MAX_SURVEY_PAGES = 25;
+  const MIXED_IMAGE_MIN_CONF = 0.65;
+  const yieldTick = () => new Promise((res) => (typeof setTimeout === 'function' ? setTimeout(res, 0) : res()));
   let sharedClient = null;
   let idleTimer = null;
   let lastRun = Promise.resolve();
@@ -54,10 +58,10 @@
   }
 
   /**
-   * Render a PDF.js page to a gray bitmap about `targetWidth` px wide (scale capped at 3).
-   * @returns {Promise<{gray:Uint8Array,width:number,height:number,scale:number}>}
+   * Render a PDF.js page to an RGBA bitmap about `targetWidth` px wide (scale capped at 3).
+   * @returns {Promise<{rgba:Uint8ClampedArray,width:number,height:number,scale:number}>}
    */
-  async function renderPageGray(pdfDoc, pageNumber, targetWidth) {
+  async function renderPageBitmap(pdfDoc, pageNumber, targetWidth) {
     const page = await pdfDoc.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
     const scale = Math.min(3, (targetWidth || 1650) / base.width);
@@ -71,8 +75,7 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport }).promise;
       const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const gray = mod('hwRaster', './raster.js').toGray(img.data, canvas.width, canvas.height);
-      return { gray, width: canvas.width, height: canvas.height, scale };
+      return { rgba: img.data, width: canvas.width, height: canvas.height, scale };
     } finally {
       canvas.width = 0;
       canvas.height = 0;
@@ -80,9 +83,176 @@
     }
   }
 
+  /**
+   * Render a PDF.js page to a gray bitmap about `targetWidth` px wide (scale capped at 3).
+   * @returns {Promise<{gray:Uint8Array,width:number,height:number,scale:number}>}
+   */
+  async function renderPageGray(pdfDoc, pageNumber, targetWidth) {
+    const { rgba, width, height, scale } = await renderPageBitmap(pdfDoc, pageNumber, targetWidth);
+    const gray = mod('hwRaster', './raster.js').toGray(rgba, width, height);
+    return { gray, width, height, scale };
+  }
+
   const getPage = (parsed, n) => (parsed.pageCache && parsed.pageCache.get(n)) || (parsed.pages || []).find((p) => p && p.pageNumber === n);
 
   const hasText = (result) => result.lines.some((l) => l.regions.some((r) => r.text));
+
+  function loadedPages(parsed) {
+    if (!parsed) return [];
+    const cache = parsed.pageCache;
+    return cache && cache.size ? Array.from(cache.values()) : (parsed.pages || []);
+  }
+
+  /** Selectable PDF text lines scaled into survey bitmap pixels so hwDetect ignores typed prose on mixed pages. */
+  function typedMaskBoxes(pageObj, scale, width, height) {
+    const pad = Math.max(2, Math.round(3 * scale));
+    const out = [];
+    for (const l of (pageObj && pageObj.lines) || []) {
+      if (!l || l.ocr) continue;
+      const x0 = Math.max(0, Math.floor((l.x0 || 0) * scale) - pad);
+      const y0 = Math.max(0, Math.floor((l.topY || 0) * scale) - pad);
+      const x1 = Math.min(width, Math.ceil((l.x1 || 0) * scale) + pad);
+      const y1 = Math.min(height, Math.ceil((l.bottomY || 0) * scale) + pad);
+      if (x1 > x0 && y1 > y0) out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+    return out;
+  }
+
+  /** Scale PDF-point ink.readBoxes into survey bitmap pixels for mixed-image photo/figure inspection. */
+  function scaleReadBoxes(pageObj, scale, width, height) {
+    const boxes = pageObj && pageObj.ink && Array.isArray(pageObj.ink.readBoxes) ? pageObj.ink.readBoxes : [];
+    const out = [];
+    for (const b of boxes) {
+      if (!b || !(b.w > 0) || !(b.h > 0)) continue;
+      const x0 = Math.max(0, Math.floor(b.x * scale));
+      const y0 = Math.max(0, Math.floor(b.y * scale));
+      const x1 = Math.min(width, Math.ceil((b.x + b.w) * scale));
+      const y1 = Math.min(height, Math.ceil((b.y + b.h) * scale));
+      if (x1 > x0 && y1 > y0) out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+    return out.length ? out : undefined;
+  }
+
+  /** Optional hints forwarded from page.ink to hwClient.recognisePage -> hwWorkerCore. */
+  function workerHint(pageObj, forceHandwriting) {
+    const ink = pageObj && pageObj.ink;
+    const out = {};
+    if (ink && ink.inkKind) out.inkKind = ink.inkKind;
+    if (forceHandwriting) out.forceHandwriting = true;
+    if (ink && Array.isArray(ink.handwritingBoxes) && ink.handwritingBoxes.length) {
+      out.handwritingBoxes = ink.handwritingBoxes;
+      out.boxesInPixels = false;
+    }
+    return out;
+  }
+
+  /** Convert detected bitmap boxes into top-left PDF points, matching ink.readBoxes and vector-detector boxes. */
+  function toPdfBoxes(boxes, scale, pageObj, imgW, imgH) {
+    const s = scale > 0 ? scale : 1;
+    const pageW = (pageObj && pageObj.width > 0) ? pageObj.width : imgW / s;
+    const pageH = (pageObj && pageObj.height > 0) ? pageObj.height : imgH / s;
+    const out = [];
+    for (const b of boxes || []) {
+      if (!b || !(b.w > 0) || !(b.h > 0)) continue;
+      const x = Math.max(0, Math.min(pageW, b.x / s));
+      const y = Math.max(0, Math.min(pageH, b.y / s));
+      const w = Math.max(1, Math.min(pageW - x, b.w / s));
+      const h = Math.max(1, Math.min(pageH - y, b.h / s));
+      const box = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, w: Math.round(w * 10) / 10, h: Math.round(h * 10) / 10 };
+      if (typeof b.confidence === 'number') box.confidence = b.confidence;
+      out.push(box);
+    }
+    return out.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+
+  /** Map hwDetect.detectPage pageKind onto page.ink.inkKind ('handwriting' | 'printed-scan' | 'diagram'). */
+  function mapInkKind(det, ink) {
+    if ((ink && ink.hasHandwriting) || (det && (det.hasHandwriting || det.pageKind === 'handwritten' || det.pageKind === 'mixed'))) {
+      return 'handwriting';
+    }
+    if (det && det.pageKind === 'printed') return 'printed-scan';
+    return 'diagram';
+  }
+
+  /**
+   * Zero-model classical handwriting survey over untexted or mixed-image pages in [startPage, endPage].
+   * Runs purely on-device via PDFStudy.hwDetect.detectPage on a modest (~1000px) canvas render (no worker
+   * or ONNX models), yielding between pages and caching results on page.ink (hwSurveyed = true) so each
+   * page is inspected at most once.
+   */
+  async function surveyPages(parsedPdf, startPage, endPage, opts) {
+    const o = opts || {};
+    const out = { surveyed: 0, handwriting: 0, printed: 0, diagram: 0, cancelled: false };
+    const detect = optional('hwDetect', './handwriting-detect.js');
+    if (!parsedPdf || !detect || typeof detect.detectPage !== 'function') return out;
+    if (!parsedPdf.pdfDoc && typeof o.renderPage !== 'function') return out;
+    const signal = o.signal;
+    const current = () => !(signal && signal.aborted) && (typeof o.isCurrent !== 'function' || o.isCurrent());
+    if (!current()) { out.cancelled = true; return out; }
+
+    const cap = o.maxPages > 0 ? o.maxPages : MAX_SURVEY_PAGES;
+    const candidates = loadedPages(parsedPdf)
+      .filter((p) => {
+        if (!p || !p.ink || p.pageNumber < startPage || p.pageNumber > endPage) return false;
+        if (p.ink.hwSurveyed || p.ink.recognised) return false;
+        return p.ink.reason === 'no-text' || (p.ink.reason === 'mixed' && p.ink.mixed === 'image');
+      })
+      .sort((a, b) => a.pageNumber - b.pageNumber)
+      .slice(0, cap);
+
+    if (!candidates.length) return out;
+    const render = o.renderPage || ((doc, n) => renderPageBitmap(doc, n, SURVEY_WIDTH));
+
+    for (let i = 0; i < candidates.length; i++) {
+      if (!current()) { out.cancelled = true; break; }
+      const pageObj = candidates[i];
+      try {
+        const img = await render(parsedPdf.pdfDoc, pageObj.pageNumber, SURVEY_WIDTH);
+        if (!current()) { out.cancelled = true; break; }
+        if (!img || !(img.width > 0) || !(img.height > 0)) {
+          pageObj.ink.hwSurveyed = true;
+          continue;
+        }
+        const scale = img.scale > 0 ? img.scale : (pageObj.width > 0 ? img.width / pageObj.width : 1);
+        const isMixed = pageObj.ink.reason === 'mixed';
+        const isMixedImage = isMixed && pageObj.ink.mixed === 'image';
+        const maskBoxes = isMixed ? typedMaskBoxes(pageObj, scale, img.width, img.height) : undefined;
+        const readBoxes = isMixed ? scaleReadBoxes(pageObj, scale, img.width, img.height) : undefined;
+        const darkestChannel = !(pageObj.ink && pageObj.ink.imageOps > 0);
+        // Prefer rgba over gray so hwDetectPrep computes color saturation and honors darkestChannel
+        const detInput = img.rgba
+          ? { rgba: img.rgba, width: img.width, height: img.height, maskBoxes, readBoxes }
+          : { gray: img.gray, width: img.width, height: img.height, maskBoxes, readBoxes };
+        const det = detect.detectPage(detInput, { darkestChannel, readBoxes });
+        const ink = pageObj.ink;
+        ink.hwSurveyed = true;
+        const hadVectorHw = Boolean(ink.hasHandwriting);
+        const pdfBoxes = toPdfBoxes(det && det.handwritingBoxes, scale, pageObj, img.width, img.height);
+        const detConf = det && typeof det.confidence === 'number' ? det.confidence : 0;
+        const rasterHw = Boolean(det && det.hasHandwriting) && (!isMixedImage || (detConf >= MIXED_IMAGE_MIN_CONF && pdfBoxes.length > 0));
+        ink.hasHandwriting = Boolean(hadVectorHw || rasterHw);
+        if (det && typeof det.confidence === 'number') {
+          ink.handwritingConfidence = Math.max(ink.handwritingConfidence || 0, rasterHw || !isMixedImage ? detConf : 0);
+        }
+        const kind = ink.hasHandwriting
+          ? 'handwriting'
+          : (det && det.pageKind === 'printed' ? 'printed-scan' : (isMixedImage ? 'diagram' : mapInkKind(det, ink)));
+        ink.inkKind = kind;
+        if (rasterHw && pdfBoxes.length && !(hadVectorHw && Array.isArray(ink.handwritingBoxes) && ink.handwritingBoxes.length)) {
+          ink.handwritingBoxes = pdfBoxes;
+        }
+        if (ink.hasHandwriting && !ink.handwritingSource) ink.handwritingSource = 'raster';
+        out.surveyed += 1;
+        if (kind === 'handwriting') out.handwriting += 1;
+        else if (kind === 'printed-scan') out.printed += 1;
+        else out.diagram += 1;
+      } catch (_err) {
+        if (!current()) { out.cancelled = true; break; }
+      }
+      if (i + 1 < candidates.length) await yieldTick();
+    }
+    return out;
+  }
 
   /** Fallback box union area when ink-geometry.js is not loaded. */
   function fallbackUnionArea(boxes, pageW, pageH) {
@@ -198,9 +368,14 @@
     if (!detect || !lines || !detect.pagesNeeding) return out;
     const all = detect.pagesNeeding(parsedPdf, startPage, endPage);
     const isSkipped = (n) => { const p = getPage(parsedPdf, n); return !!(p && p.ink && p.ink.skipped); };
+    const isConfirmedDiagram = (n) => {
+      if (o.forceHandwriting) return false;
+      const p = getPage(parsedPdf, n);
+      return Boolean(p && p.ink && p.ink.hwSurveyed && p.ink.inkKind === 'diagram' && !p.ink.hasHandwriting);
+    };
     if (o.retrySkipped === true) for (const n of all) if (isSkipped(n)) getPage(parsedPdf, n).ink.skipped = false;
-    const needed = all.filter((n) => !isSkipped(n));
-    out.skipped = all.length - needed.length;
+    const needed = all.filter((n) => !isSkipped(n) && !isConfirmedDiagram(n));
+    out.skipped = all.filter(isSkipped).length;
     if (!needed.length) return out;
 
     const signal = o.signal;
@@ -281,7 +456,10 @@
         const t2 = Date.now();
         // a page that also holds typed text is the right way up: no lines need reading to find that out
         const upright = !!(pageObj.ink && pageObj.ink.reason === 'mixed');
-        const result = await client.recognisePage({ pageNumber: n, gray, width: shot.width, height: shot.height, scale: shot.scale, angle, upright }, onPage);
+        const result = await client.recognisePage(
+          Object.assign({ pageNumber: n, gray, width: shot.width, height: shot.height, scale: shot.scale, angle, upright }, workerHint(pageObj, !!o.forceHandwriting)),
+          onPage
+        );
         // main-thread share of the page (ms): drawing it, then the survey, graying and angle
         if (result.timing) Object.assign(result.timing, { render: t1 - t0, survey: t2 - t1, worker: Date.now() - t2 });
         return (result.skippedReason === 'too-many-regions' && (await readTiles())) || result;
@@ -303,7 +481,10 @@
             const img = await render(parsedPdf.pdfDoc, n);
             if (out.cancelled) break;
             const masked = maskMixedBitmap(pageObj, img.width, img.height, img.scale, img.gray, null);
-            result = await client.recognisePage({ pageNumber: n, ...img, gray: masked.gray }, onPage);
+            result = await client.recognisePage(
+              Object.assign({ pageNumber: n, ...img, gray: masked.gray }, workerHint(pageObj, !!o.forceHandwriting)),
+              onPage
+            );
           }
           if (result) count(result);
         } catch (err) {
@@ -330,6 +511,9 @@
     return out;
   }
 
-  PDFStudy.hwPipeline = { ensureRecognised, renderPageGray, getClient, dispose, maskMixedBitmap, READER_VERSION, MIXED_MASK_MAX_SHARE };
+  PDFStudy.hwPipeline = {
+    ensureRecognised, surveyPages, renderPageGray, renderPageBitmap, getClient, dispose, maskMixedBitmap,
+    READER_VERSION, MIXED_MASK_MAX_SHARE, SURVEY_WIDTH, MAX_SURVEY_PAGES, MIXED_IMAGE_MIN_CONF,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.hwPipeline;
 })(typeof self !== 'undefined' ? self : typeof globalThis !== 'undefined' ? globalThis : this);

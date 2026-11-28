@@ -62,6 +62,50 @@
     return out;
   }
 
+  /** Detected handwriting boxes on a page (PDF points, top-left origin), sorted in reading order. */
+  function detectedBoxes(page) {
+    const boxes = page && page.ink && page.ink.handwritingBoxes;
+    if (!Array.isArray(boxes) || !boxes.length) return [];
+    return boxes
+      .filter((b) => b && b.w > 0 && b.h > 0)
+      .slice()
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+
+  /** Numbered visual rows for pre-detected handwritten lines on an unread page (PDF points, scale 1). */
+  function detectedRows(page) {
+    return detectedBoxes(page).map((b, i) => ({
+      id: `hw-${i + 1}`,
+      line: i + 1,
+      part: 1,
+      parts: 1,
+      state: 'check',
+      text: '',
+      math: false,
+      box: { x: b.x, y: b.y, w: b.w, h: b.h },
+    }));
+  }
+
+  /** Pre-segmented manual ocrResult (scale 1, PDF points) built from detected handwritingBoxes. */
+  function manualResultFromBoxes(page) {
+    const boxes = detectedBoxes(page);
+    if (!page || !boxes.length) return null;
+    return {
+      pageNumber: page.pageNumber,
+      width: page.width || 0,
+      height: page.height || 0,
+      scale: 1,
+      lines: boxes.map((b, i) => {
+        const box = { x: b.x, y: b.y, w: b.w, h: b.h };
+        return {
+          index: i,
+          box,
+          regions: [{ id: `p${page.pageNumber}-l${i}-r0`, kind: 'text', box, text: '', confidence: 0, source: 'manual' }],
+        };
+      }),
+    };
+  }
+
   /** Lines of a page taken for a picture that hold any text at all. */
   function guesses(page) {
     const result = page.ink && page.ink.pictureResult;
@@ -159,7 +203,7 @@
   }
 
   PDFStudy.hwCheckModel = {
-    HARD_SHARE, loadedPages, pageOf, rows, guesses, status, entry, pages, tally, startPage, nextOnPage, neighbour, nextUnsure,
+    HARD_SHARE, loadedPages, pageOf, rows, detectedRows, manualResultFromBoxes, guesses, status, entry, pages, tally, startPage, nextOnPage, neighbour, nextUnsure,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = PDFStudy.hwCheckModel;
 })(typeof window !== 'undefined' ? window : globalThis);

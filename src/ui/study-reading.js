@@ -98,8 +98,16 @@
     if (!hwp || !parsed) return out;
     const cache = PDFStudy.ocrCache;
     if (cache) await cache.saveCorrected(parsed); // corrections made since the last build
-    if (!opts.forceHandwriting && opts.handwriting === false) return out;
     const current = () => !opts.isCurrent || opts.isCurrent();
+    if (!opts.skipSurvey && typeof hwp.surveyPages === 'function' && (parsed.pdfDoc || opts.renderPage)) {
+      await hwp.surveyPages(parsed, startPage, endPage, {
+        signal: opts.signal,
+        isCurrent: opts.isCurrent,
+        renderPage: opts.renderPage,
+      });
+      if (!current()) return out;
+    }
+    if (!opts.forceHandwriting && opts.handwriting === false) return out;
     const chosen = pagesToRead(appState, startPage, endPage, opts);
     if (!chosen.length) {
       if (!appState.handwriting) appState.handwriting = none();
@@ -124,6 +132,7 @@
         signal: opts.signal,
         isCurrent: opts.isCurrent,
         retrySkipped: !!opts.retrySkipped,
+        forceHandwriting: !!opts.forceHandwriting,
         onResult: (pageNumber) => {
           if (cache) {
             const saved = cache.save(parsed, pageNumber); // the reader's own result, before any edit is put back

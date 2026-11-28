@@ -157,5 +157,137 @@ check('scaleBox: read pixels to another rendering', JSON.stringify(G.scaleBox({ 
 check('centreScroll: line in the middle, never past the ends', JSON.stringify(G.centreScroll({ left: 100, top: 900, width: 400, height: 40 }, { width: 600, height: 500 }, { width: 600, height: 1500 })) === '{"left":0,"top":670}'
   && G.centreScroll({ left: 0, top: 1480, width: 10, height: 20 }, { width: 600, height: 500 }, { width: 600, height: 1500 }).top === 1000);
 
-console.log(`hw_check_fixtures: ${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+// 8. Pre-populated handwritingBoxes for manual Type-it-in / line-by-line review + zero-model survey
+const detectedPage = {
+  pageNumber: 12, width: 600, height: 800, lines: [], wordCount: 0,
+  ink: {
+    needsRecognition: true, reason: 'no-text', hasHandwriting: true, inkKind: 'handwriting',
+    handwritingBoxes: [
+      { x: 60, y: 220, w: 380, h: 32 },
+      { x: 55, y: 110, w: 410, h: 36 },
+      { x: 0, y: 0, w: 0, h: 10 }, // invalid zero-width box ignored
+    ],
+  },
+};
+const dRows = M.detectedRows(detectedPage);
+check('detectedRows: sorted top-to-bottom, numbered hw-1..N, invalid boxes dropped',
+  dRows.length === 2 && dRows[0].id === 'hw-1' && dRows[0].box.y === 110 && dRows[1].id === 'hw-2' && dRows[1].box.y === 220 && dRows[0].state === 'check',
+  JSON.stringify(dRows));
+const manualRes = M.manualResultFromBoxes(detectedPage);
+check('manualResultFromBoxes: scale 1 PDF-point manual lines',
+  manualRes && manualRes.scale === 1 && manualRes.lines.length === 2 && manualRes.lines[0].regions[0].source === 'manual' && manualRes.lines[0].regions[0].confidence === 0,
+  JSON.stringify(manualRes));
+lines.applyToPage(detectedPage, manualRes);
+detectedPage.ink.shown = true;
+check('manual boxes survive applyToPage and enter lines mode ready to type',
+  detectedPage.ink.recognised === true && detectedPage.ink.picture === false && M.status(detectedPage, { available: false }) === 'lines' && M.rows(detectedPage).length === 2,
+  `${M.status(detectedPage, { available: false })} rows=${M.rows(detectedPage).length}`);
+const unreadDetectedHtml = States.html('unread', { pageNumber: 12, total: 12, last: true, left: 0, detectedCount: 2, reason: 'not installed' });
+check('unread state with detectedCount offers Type line by line and stays jargon-free',
+  unreadDetectedHtml.includes('Found 2 handwritten lines') && unreadDetectedHtml.includes('data-act="seed-lines"') && !/\b(OCR|model|confidence|regions?)\b/i.test(unreadDetectedHtml.replace(/<[^>]+>/g, ' ')),
+  unreadDetectedHtml);
+
+const pipe = src('hw', 'hw-pipeline.js');
+const workerCore = src('hw', 'hw-worker-core.js');
+(async () => {
+  const P = globalThis.PDFStudy;
+  const prevDetect = P.hwDetect;
+  try {
+    let surveyRenders = 0;
+    P.hwDetect = {
+      detectPage: (img) => (img.gray && img.gray[0] === 10
+        ? { hasHandwriting: true, confidence: 0.88, pageKind: 'handwritten', handwritingBoxes: [{ x: 100, y: 200, w: 400, h: 40 }], printedBoxes: [], diagramBoxes: [] }
+        : { hasHandwriting: false, confidence: 0, pageKind: 'diagram', handwritingBoxes: [], printedBoxes: [], diagramBoxes: [{ x: 0, y: 0, w: 500, h: 500 }] }),
+    };
+    const s1 = { pageNumber: 1, width: 500, height: 700, lines: [], wordCount: 0, ink: { needsRecognition: true, reason: 'no-text', imageOps: 1 } };
+    const s2 = { pageNumber: 2, width: 500, height: 700, lines: [], wordCount: 0, ink: { needsRecognition: true, reason: 'no-text', imageOps: 1 } };
+    const sDoc = docOf([s1, s2]);
+    const renderPage = async (_doc, n) => {
+      surveyRenders += 1;
+      const gray = new Uint8Array(1000 * 1400).fill(255);
+      if (n === 1) gray[0] = 10;
+      return { gray, width: 1000, height: 1400, scale: 2 };
+    };
+    const r1 = await pipe.surveyPages(sDoc, 1, 2, { renderPage });
+    const r2 = await pipe.surveyPages(sDoc, 1, 2, { renderPage });
+    check('surveyPages: detects handwriting & diagram, normalizes boxes to PDF points, caches once',
+      r1.surveyed === 2 && r1.handwriting === 1 && r1.diagram === 1 && r2.surveyed === 0 && surveyRenders === 2 &&
+      s1.ink.hwSurveyed === true && s1.ink.hasHandwriting === true && s1.ink.inkKind === 'handwriting' &&
+      s1.ink.handwritingBoxes[0].x === 50 && s1.ink.handwritingBoxes[0].y === 100 && s1.ink.handwritingBoxes[0].w === 200 &&
+      s2.ink.hwSurveyed === true && s2.ink.hasHandwriting === false && s2.ink.inkKind === 'diagram',
+      JSON.stringify({ r1, r2, surveyRenders, s1: s1.ink, s2: s2.ink }));
+
+    // Zero-model studyReading.read still runs surveyPages when handwriting: false (GitHub Pages)
+    const studyReading = src('ui', 'study-reading.js');
+    const s3 = { pageNumber: 1, width: 500, height: 700, lines: [], wordCount: 0, ink: { needsRecognition: true, reason: 'no-text', imageOps: 1 } };
+    await studyReading.read({ parsedPdf: docOf([s3]), activeMode: 'book' }, 1, 1, { handwriting: false, renderPage });
+    check('studyReading.read: runs zero-model survey even when handwriting === false',
+      s3.ink.hwSurveyed === true && s3.ink.hasHandwriting === true && s3.ink.inkKind === 'handwriting' && s3.ink.handwritingBoxes.length === 1,
+      JSON.stringify(s3.ink));
+
+    // surveyPages passes real rgba + scaled readBoxes + maskBoxes + darkestChannel and gates low-conf mixed/image in book mode
+    const seenCalls = [];
+    P.hwDetect = {
+      detectPage: (img, opts) => {
+        seenCalls.push({ hasRgba: Boolean(img.rgba), hasGray: Boolean(img.gray), readBoxes: opts && opts.readBoxes, maskBoxes: img.maskBoxes, darkestChannel: opts && opts.darkestChannel });
+        return { hasHandwriting: true, confidence: 0.52, pageKind: 'mixed', handwritingBoxes: [{ x: 20, y: 20, w: 80, h: 20 }], printedBoxes: [], diagramBoxes: [] };
+      },
+    };
+    const mixImgPage = {
+      pageNumber: 3, width: 500, height: 700,
+      lines: [{ text: 'Figure 1 caption', x0: 40, x1: 200, topY: 50, bottomY: 64, wordCount: 3 }],
+      wordCount: 3,
+      ink: { needsRecognition: true, reason: 'mixed', mixed: 'image', imageOps: 1, readBoxes: [{ x: 50, y: 100, w: 300, h: 400 }] },
+    };
+    const drawnPage = {
+      pageNumber: 4, width: 500, height: 700, lines: [], wordCount: 0,
+      ink: { needsRecognition: true, reason: 'no-text', imageOps: 0, pathOps: 50 },
+    };
+    const renderRgba = async () => ({ rgba: new Uint8ClampedArray(1000 * 1400 * 4).fill(255), width: 1000, height: 1400, scale: 2 });
+    await pipe.surveyPages(docOf([mixImgPage, drawnPage]), 3, 4, { renderPage: renderRgba });
+    const inkDetect = src('pdf', 'ink-detect.js');
+    const bookPick = inkDetect.selectForReading(docOf([mixImgPage]), 3, 3, {});
+    check('surveyPages: forwards rgba (no gray shadowing), readBoxes, maskBoxes, darkestChannel and guards low-conf mixed/image in book mode',
+      seenCalls.length === 2 &&
+      seenCalls[0].hasRgba && !seenCalls[0].hasGray && seenCalls[0].darkestChannel === false &&
+      seenCalls[0].readBoxes && seenCalls[0].readBoxes[0].x === 100 && seenCalls[0].readBoxes[0].w === 600 &&
+      seenCalls[0].maskBoxes && seenCalls[0].maskBoxes.length === 1 &&
+      seenCalls[1].hasRgba && seenCalls[1].darkestChannel === true &&
+      mixImgPage.ink.hasHandwriting === false && mixImgPage.ink.inkKind === 'diagram' && bookPick.length === 0,
+      JSON.stringify({ seenCalls, mixInk: mixImgPage.ink, bookPick }));
+
+    // Pure diagram page is skipped by ensureRecognised unless forceHandwriting is true
+    let workerPages = 0;
+    const fakeClient = {
+      init: async () => ({ name: 'fake', available: true }),
+      recognisePage: async (req) => { workerPages += 1; return { pageNumber: req.pageNumber, width: req.width, height: req.height, scale: req.scale, lines: [] }; },
+      cancel: () => {},
+      dispose: () => {},
+    };
+    await pipe.ensureRecognised(docOf([s2]), 2, 2, { client: fakeClient, renderPage });
+    const afterNormal = workerPages;
+    await pipe.ensureRecognised(docOf([s2]), 2, 2, { client: fakeClient, renderPage, forceHandwriting: true });
+    check('ensureRecognised: skips confirmed diagram unless forceHandwriting is true', afterNormal === 0 && workerPages === 1, `afterNormal=${afterNormal} workerPages=${workerPages}`);
+
+    // Worker core: diagram short-circuits without engine; manual mode uses handwritingBoxes
+    const posted = [];
+    const hCore = workerCore.createHandler({
+      engine: { name: 'none', load: async () => ({ available: false }), recognise: async () => { throw new Error('should not call'); } },
+      canvasEngine: null,
+      segmenter: { classifyRegion: () => 'text' },
+      post: (m) => posted.push(m),
+    });
+    await hCore.handle({ type: 'page', jobId: 1, pageNumber: 1, gray: new Uint8Array(100), width: 10, height: 10, scale: 1, inkKind: 'diagram' });
+    await hCore.handle({ type: 'page', jobId: 2, pageNumber: 2, gray: new Uint8Array(100), width: 100, height: 100, scale: 2, handwritingBoxes: [{ x: 10, y: 20, w: 30, h: 10 }] });
+    const dMsg = posted.find((m) => m.jobId === 1 && m.type === 'page-done');
+    const mMsg = posted.find((m) => m.jobId === 2 && m.type === 'page-done');
+    check('workerCore: skips diagram and emits scaled manual boxes when no engine installed',
+      dMsg && dMsg.result.skippedReason === 'diagram' && mMsg && mMsg.result.lines.length === 1 &&
+      mMsg.result.lines[0].regions[0].source === 'manual' && mMsg.result.lines[0].regions[0].box.x === 20 && mMsg.result.lines[0].regions[0].box.w === 60,
+      JSON.stringify(posted));
+  } finally {
+    P.hwDetect = prevDetect;
+  }
+  console.log(`hw_check_fixtures: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

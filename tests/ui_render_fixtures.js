@@ -440,10 +440,10 @@ const hwLinesHtml = P.hwCheckLines.html({
   left: 1,
   last: true,
 });
-const hwStateHtml = hwStates.html('unread', { pageNumber: 1, total: 1, last: true, left: 0, draft: `</textarea>${xssImg}`, reason: xssAttr });
+const hwStateHtml = hwStates.html('unread', { pageNumber: 1, total: 1, last: true, left: 0, detectedCount: 2, draft: `</textarea>${xssImg}`, reason: xssAttr });
 check('hw-check-lines and hw-check-states escape textarea breakouts and single quotes',
   !/<img/i.test(hwLinesHtml) && hwLinesHtml.includes('&lt;/textarea&gt;&lt;img') && hwLinesHtml.includes('&#39;') &&
-  !/<img/i.test(hwStateHtml) && hwStateHtml.includes('&lt;/textarea&gt;&lt;img') && hwStateHtml.includes('&#39;'),
+  !/<img/i.test(hwStateHtml) && hwStateHtml.includes('&lt;/textarea&gt;&lt;img') && hwStateHtml.includes('&#39;') && hwStateHtml.includes('data-act="seed-lines"'),
   `${hwLinesHtml.slice(0, 200)} | ${hwStateHtml.slice(0, 200)}`);
 
 console.log(`ui_render_fixtures: ${passed} passed, ${failed} failed`);

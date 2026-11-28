@@ -126,8 +126,13 @@
      */
     async function recognisePage(payload, onProgress) {
       const info = await init();
-      const { pageNumber, gray, width, height, scale, angle, upright } = payload;
-      return job(info, 'page', { pageNumber, gray, width, height, scale, angle, upright }, [gray.buffer], onProgress);
+      const { pageNumber, gray, width, height, scale, angle, upright, inkKind, forceHandwriting, handwritingBoxes, boxesInPixels } = payload;
+      const msg = { pageNumber, gray, width, height, scale, angle, upright };
+      if (inkKind !== undefined) msg.inkKind = inkKind;
+      if (forceHandwriting !== undefined) msg.forceHandwriting = !!forceHandwriting;
+      if (Array.isArray(handwritingBoxes)) msg.handwritingBoxes = handwritingBoxes;
+      if (boxesInPixels !== undefined) msg.boxesInPixels = !!boxesInPixels;
+      return job(info, 'page', msg, [gray.buffer], onProgress);
     }
 
     /**

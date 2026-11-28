@@ -172,7 +172,7 @@
   async function rebuild(appState, opts = {}) {
     const { startPage, endPage } = appState.selectedScope;
     if (appState.activeMode === 'slide_deck') refreshSlideDeck(appState);
-    await buildMaterials(appState, startPage, endPage, () => {}, { isCurrent: opts.isCurrent, handwriting: false });
+    await buildMaterials(appState, startPage, endPage, () => {}, { isCurrent: opts.isCurrent, handwriting: false, skipSurvey: true });
   }
 
   function regenerateQuiz(appState, newCount, newSeed) {

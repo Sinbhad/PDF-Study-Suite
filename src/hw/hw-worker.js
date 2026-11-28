@@ -6,7 +6,7 @@
  * load, the null engine stands in for it and the core reads every page with PP-OCR; with neither installed,
  * regions come back empty to type in.
  */
-importScripts('raster.js', 'page-flatten.js', 'rule-strip.js', 'clean.js', 'segmenter.js', 'line-split.js', 'islands.js', 'slant-split.js', 'columns.js', 'stroke-detect.js', 'print-detect.js', 'page-prep.js', 'skew-angle.js', 'page-turn.js', 'upright.js', 'wasm-threads.js', 'null-engine.js', 'hw-worker-core.js');
+importScripts('raster.js', 'page-flatten.js', 'rule-strip.js', 'clean.js', 'segmenter.js', 'line-split.js', 'islands.js', 'slant-split.js', 'columns.js', 'hw-detect-prep.js', 'hw-detect-features.js', 'handwriting-detect.js', 'stroke-detect.js', 'print-detect.js', 'page-prep.js', 'skew-angle.js', 'page-turn.js', 'upright.js', 'wasm-threads.js', 'null-engine.js', 'hw-worker-core.js');
 
 (function () {
   const PDFStudy = self.PDFStudy;
